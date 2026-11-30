@@ -1,0 +1,203 @@
+import router from '@/router'
+import { API_BASE_URL as DEFAULT_API_BASE_URL } from '../../config.js'
+import {
+  clearLoginState,
+  getToken,
+  setStoredRoles,
+  setStoredStudent,
+  setToken
+} from './storage'
+
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
+
+let redirectingToLogin = false
+
+function normalizeListData(data) {
+  if (data == null) return data
+  if (Array.isArray(data.content)) return data.content
+  if (Array.isArray(data.records)) return data.records
+  return data
+}
+
+function handleUnauthorized() {
+  clearLoginState()
+  if (redirectingToLogin) return
+  redirectingToLogin = true
+  router.replace({ name: 'login' }).finally(() => {
+    redirectingToLogin = false
+  })
+}
+
+async function parseResponse(response) {
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) return response.json()
+  const text = await response.text()
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return { message: text }
+  }
+}
+
+async function request(options) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {})
+  }
+  const token = getToken()
+  if (token && options.requiresAuth !== false && !headers['X-Token']) {
+    headers['X-Token'] = token
+  }
+
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}${options.url}`, {
+      method: options.method || 'GET',
+      headers,
+      credentials: 'include',
+      body: options.data === undefined ? undefined : JSON.stringify(options.data)
+    })
+  } catch {
+    throw new Error('网络异常，请稍后重试')
+  }
+
+  const data = await parseResponse(response)
+  const isUnauthorized = response.status === 401 || data?.code === 401 || data?.status === 4007
+  if (options.requiresAuth !== false && isUnauthorized) {
+    handleUnauthorized()
+    throw new Error(data?.message || data?.msg || '登录已失效，请重新登录')
+  }
+
+  if (response.ok && (options.acceptAny2xx || data?.status === 200)) {
+    return normalizeListData(data?.data)
+  }
+
+  throw new Error(data?.message || data?.msg || `请求失败 (${response.status})`)
+}
+
+export async function login(account, password) {
+  const token = await request({
+    url: '/sign/login',
+    method: 'POST',
+    data: {
+      account: String(account).trim(),
+      password: String(password).trim(),
+      rememberMe: false
+    },
+    requiresAuth: false
+  })
+  // NewBack authenticates subsequent requests with the Shiro session cookie.
+  // Older deployments may still return a real token, but "login success" is
+  // only a success marker and must not be sent back as X-Token.
+  if (token != null && token !== '' && token !== 'login success') setToken(token)
+  else setToken('')
+
+  const info = await request({ url: '/sign/info' })
+  const userInfo = info?.userInfo || {}
+  if (!userInfo.id) throw new Error('验证失败，请重新登录')
+
+  const student = {
+    ...userInfo,
+    studentNo: userInfo.account || '',
+    name: userInfo.name || userInfo.nickName || ''
+  }
+  const roles = Array.isArray(info?.roles) ? info.roles : []
+  setStoredStudent(student)
+  setStoredRoles(roles)
+  return { student, roles, menuList: info?.menuList || [] }
+}
+
+export function logout() {
+  return request({ url: '/sign/logout', method: 'POST', acceptAny2xx: true }).finally(clearLoginState)
+}
+
+export function getStudentPosts(studentId) {
+  return request({
+    url: '/common/getSomeRecords/ViewVerifyProcessRelStuInternshipPostMerge',
+    method: 'POST',
+    data: { studentId: String(studentId), sort: 'id', order: 'DESC', page: 1, size: 100 }
+  })
+}
+
+export function getSignProcess(internshipId) {
+  return request({
+    url: '/common/getSomeRecords/ViewRelProcessInternship',
+    method: 'POST',
+    data: { internshipId, processTypeCode: 'STUDENT_SIGN', sort: 'id', order: 'DESC', page: 1, size: 1 }
+  })
+}
+
+export function getSignRecords(studentId, stuInternshipId) {
+  return request({
+    url: '/common/getSomeRecords/ViewVerifyMainSignMerge',
+    method: 'POST',
+    data: { studentId, stuInternshipId, sort: 'id', order: 'DESC', page: 1, size: 500 }
+  })
+}
+
+export function saveMainSign(record) {
+  return request({
+    url: '/common/saveOneRecord?tblName=MainSign',
+    method: 'PUT',
+    data: record
+  })
+}
+
+export async function uploadSignPhoto(file, signId) {
+  const formData = new FormData()
+  formData.append('files', file)
+  formData.append('relationIds', String(signId))
+  formData.append('tableName', 'MainSign')
+
+  const headers = {}
+  const token = getToken()
+  if (token) headers['X-Token'] = token
+
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}/common/minio/upload`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: formData
+    })
+  } catch {
+    throw new Error('照片上传失败')
+  }
+
+  const data = await parseResponse(response)
+  const isUnauthorized = response.status === 401 || data?.code === 401 || data?.status === 4007
+  if (isUnauthorized) {
+    handleUnauthorized()
+    throw new Error(data?.message || data?.msg || '登录已失效，请重新登录')
+  }
+  if (response.ok && data?.status === 200) return data
+  throw new Error(data?.message || data?.msg || '照片上传失败')
+}
+
+export function updateMainSignImage(signId, imgId) {
+  return request({
+    url: '/common/saveOneRecord?tblName=MainSign',
+    method: 'PUT',
+    data: { id: signId, imgId }
+  })
+}
+
+export function updateSignAuditStatus(auditId) {
+  return request({
+    url: '/common/saveOneRecord?tblName=MainVerifyProcess',
+    method: 'PUT',
+    data: { id: Number(auditId), isAudit: 0 }
+  })
+}
+
+export function submitSignAudit(signId, internshipId) {
+  const node = { signId: Number(signId) }
+  if (internshipId != null && internshipId !== '') node.internshipId = Number(internshipId)
+  return request({
+    url: '/main-sign/submit-audit',
+    method: 'POST',
+    data: { node }
+  })
+}

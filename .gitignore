@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env.local
+.env.*.local
+npm-debug.log*
+.DS_Store
+
+# uni-app 小程序端残留 / 构建产物（Web H5 端不使用）
+unpackage/
+wxcomponents/
+uniCloud-aliyun/
+uniCloud-tcb/
+artifacts/
+
+# ZCode/PAI 本地工具日志
+.pai/

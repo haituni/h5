@@ -1,0 +1,24 @@
+{
+    "name" : "学校实训系统",
+    "appid" : "__UNI__B8ED66F",
+    "description" : "学生实训打卡小程序",
+    "versionName" : "1.0.0",
+    "versionCode" : "100",
+    "transformPx" : false,
+    "mp-weixin" : {
+        "appid" : "",
+        "setting" : {
+            "urlCheck" : false
+        },
+        "permission" : {
+            "scope.userLocation" : {
+                "desc" : "用于实训打卡获取定位"
+            }
+        },
+        "requiredPrivateInfos" : [
+            "getLocation"
+        ],
+        "usingComponents" : true
+    },
+    "vueVersion" : "3"
+}
