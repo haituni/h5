@@ -22,6 +22,19 @@
           <h2>学生登录</h2>
         </div>
 
+        <button
+          class="button button--primary button--block cas-submit"
+          type="button"
+          :disabled="casLoading"
+          @click="handleCasLogin"
+        >
+          <LoadingSpinner v-if="casLoading" />
+          <ShieldCheck v-else :size="18" />
+          {{ casStatus || '统一身份认证登录' }}
+        </button>
+
+        <div class="login-divider"><span>或使用学号密码登录</span></div>
+
         <form class="login-form" @submit.prevent="handleLogin">
           <label class="field">
             <span>学号</span>
@@ -82,10 +95,12 @@ import {
   EyeOff,
   LockKeyhole,
   LogIn,
+  ShieldCheck,
   UserRound
 } from '@lucide/vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
-import { login } from '@/services/api'
+import { login, probeSession } from '@/services/api'
+import { openCasLoginPopup, watchCasPopup } from '@/services/casAuth'
 import { useNotifier } from '@/services/notifier'
 
 const router = useRouter()
@@ -94,6 +109,40 @@ const studentNo = ref('')
 const password = ref('')
 const showPassword = ref(false)
 const loading = ref(false)
+const casLoading = ref(false)
+const casStatus = ref('')
+
+// 统一身份认证登录：优先复用已有服务端会话；无会话则弹窗走学校 CAS 链路，
+// 弹窗完成后同域 Cookie 对主窗口生效，轮询探活成功即进入打卡页。
+async function handleCasLogin() {
+  if (casLoading.value) return
+  casLoading.value = true
+  try {
+    casStatus.value = '检测登录状态…'
+    let session = await probeSession()
+    if (!session?.student?.id) {
+      casStatus.value = '正在打开统一认证…'
+      const popup = openCasLoginPopup()
+      if (!popup) {
+        showToast('弹窗被浏览器拦截，请改用学号密码登录', 'error')
+        return
+      }
+      casStatus.value = '等待统一认证完成…'
+      session = await watchCasPopup(popup)
+    }
+    if (session?.student?.id) {
+      showToast('登录成功', 'success')
+      await router.replace({ name: 'checkin' })
+      return
+    }
+    showToast('统一认证未完成，可重试或用学号密码登录', 'error')
+  } catch (error) {
+    showToast(error?.message || '统一认证登录失败', 'error')
+  } finally {
+    casLoading.value = false
+    casStatus.value = ''
+  }
+}
 
 function sanitizeStudentNo() {
   studentNo.value = String(studentNo.value).replace(/[^A-Za-z0-9_]/g, '').slice(0, 30)
@@ -198,8 +247,31 @@ async function handleLogin() {
   font-size: 30px;
 }
 
+.cas-submit {
+  height: 50px;
+  margin-top: 26px;
+  font-size: 15px;
+}
+
+.login-divider {
+  display: flex;
+  margin-top: 20px;
+  align-items: center;
+  gap: 12px;
+  color: #9aa6b7;
+  font-size: 12px;
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: #e3e8ef;
+}
+
 .login-form {
-  margin-top: 38px;
+  margin-top: 22px;
 }
 
 .field {

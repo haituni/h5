@@ -93,19 +93,42 @@ export async function login(account, password) {
   if (token != null && token !== '' && token !== 'login success') setToken(token)
   else setToken('')
 
-  const info = await request({ url: '/sign/info' })
-  const userInfo = info?.userInfo || {}
-  if (!userInfo.id) throw new Error('验证失败，请重新登录')
+  const session = mapUserInfo(await request({ url: '/sign/info' }))
+  if (!session) throw new Error('验证失败，请重新登录')
 
+  setStoredStudent(session.student)
+  setStoredRoles(session.roles)
+  return session
+}
+
+function mapUserInfo(info) {
+  const userInfo = info?.userInfo || {}
+  if (!userInfo.id) return null
   const student = {
     ...userInfo,
     studentNo: userInfo.account || '',
     name: userInfo.name || userInfo.nickName || ''
   }
-  const roles = Array.isArray(info?.roles) ? info.roles : []
-  setStoredStudent(student)
-  setStoredRoles(roles)
-  return { student, roles, menuList: info?.menuList || [] }
+  return {
+    student,
+    roles: Array.isArray(info?.roles) ? info.roles : [],
+    menuList: info?.menuList || []
+  }
+}
+
+// 静默探活：检测服务端会话是否仍然有效（统一认证登录过、PC 端登录后换端打开等场景）。
+// requiresAuth:false 避免未登录时触发踢回登录页的副作用；失败一律返回 null。
+export async function probeSession() {
+  try {
+    return mapUserInfo(await request({ url: '/sign/info', requiresAuth: false }))
+  } catch {
+    return null
+  }
+}
+
+// 统一认证入口（同域反代路径），在弹窗/新窗口中打开学校 CAS 会话链路
+export function getCasEntryUrl() {
+  return `${API_BASE_URL}/sign/casLogin`
 }
 
 export function logout() {

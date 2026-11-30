@@ -16,8 +16,16 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 })
 })
 
-router.beforeEach(to => {
-  const isLoggedIn = Boolean(getStoredStudent()?.id)
+router.beforeEach(async to => {
+  let isLoggedIn = Boolean(getStoredStudent()?.id)
+  if (to.meta.requiresAuth && !isLoggedIn) {
+    // 以服务器为准：localStorage 可能丢失而服务端会话仍在
+    // （学校统一认证登录过、PC 端登录后换端打开等场景）。
+    // 动态引入避免与 api.js（其内部反向依赖 router）形成静态循环依赖。
+    const { probeSession } = await import('@/services/api')
+    const session = await probeSession()
+    isLoggedIn = Boolean(session?.student?.id)
+  }
   if (to.meta.requiresAuth && !isLoggedIn) return { name: 'login' }
   if (to.meta.guestOnly && isLoggedIn) return { name: 'checkin' }
 })
