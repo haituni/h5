@@ -88,7 +88,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Eye,
@@ -100,7 +100,7 @@ import {
 } from '@lucide/vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import { login, probeSession } from '@/services/api'
-import { openCasLoginPopup, watchCasPopup } from '@/services/casAuth'
+import { clearManualLogout, consumePendingCasError, redirectToCasLogin } from '@/services/casAuth'
 import { useNotifier } from '@/services/notifier'
 
 const router = useRouter()
@@ -112,35 +112,43 @@ const loading = ref(false)
 const casLoading = ref(false)
 const casStatus = ref('')
 
-// 统一身份认证登录：优先复用已有服务端会话；无会话则弹窗走学校 CAS 链路，
-// 弹窗完成后同域 Cookie 对主窗口生效，轮询探活成功即进入打卡页。
+function resetCasLoading() {
+  casLoading.value = false
+  casStatus.value = ''
+}
+
+onMounted(() => {
+  window.addEventListener('pageshow', resetCasLoading)
+  const casError = consumePendingCasError()
+  if (casError) {
+    showToast(casError, 'error')
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', resetCasLoading)
+})
+
+// 统一身份认证登录：优先复用已有服务端会话；无会话则同窗口跳转学校 CAS 链路，
+// 认证完成后服务端回调至 /checkin/?sso=1，由路由守卫同步会话直达打卡页。
 async function handleCasLogin() {
   if (casLoading.value) return
   casLoading.value = true
+  clearManualLogout()
   try {
     casStatus.value = '检测登录状态…'
-    let session = await probeSession()
-    if (!session?.student?.id) {
-      casStatus.value = '正在打开统一认证…'
-      const popup = openCasLoginPopup()
-      if (!popup) {
-        showToast('弹窗被浏览器拦截，请改用学号密码登录', 'error')
-        return
-      }
-      casStatus.value = '等待统一认证完成…'
-      session = await watchCasPopup(popup)
-    }
+    const session = await probeSession()
     if (session?.student?.id) {
+      resetCasLoading()
       showToast('登录成功', 'success')
       await router.replace({ name: 'checkin' })
       return
     }
-    showToast('统一认证未完成，可重试或用学号密码登录', 'error')
+    casStatus.value = '正在前往统一认证…'
+    redirectToCasLogin()
   } catch (error) {
     showToast(error?.message || '统一认证登录失败', 'error')
-  } finally {
-    casLoading.value = false
-    casStatus.value = ''
+    resetCasLoading()
   }
 }
 
@@ -164,6 +172,7 @@ async function handleLogin() {
   try {
     const data = await login(account, credential)
     if (!data?.student) throw new Error('登录返回数据不完整')
+    clearManualLogout()
     await router.replace({ name: 'checkin' })
   } catch (error) {
     showToast(error.message || '登录失败', 'error')

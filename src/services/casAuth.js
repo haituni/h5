@@ -1,36 +1,80 @@
-import { getCasEntryUrl, probeSession } from './api'
+import { getCasEntryUrl } from './api'
 
-// 注意：features 不要带 noopener——带了它 window.open 会返回 null，
-// 而我们需要这个引用来感知弹窗是否被用户提前关闭。
-const CAS_POPUP_FEATURES = 'width=440,height=700,top=80,left=80'
+const MANUAL_LOGOUT_KEY = 'h5_cas_manual_logout'
+const PENDING_ERROR_KEY = 'h5_cas_pending_error'
 
-// 打开统一认证弹窗。浏览器可能拦截无用户手势的弹窗，返回 null 表示被拦截。
-export function openCasLoginPopup() {
-  const popup = window.open(getCasEntryUrl(), 'casLogin', CAS_POPUP_FEATURES)
-  return popup && !popup.closed ? popup : null
+function readSessionFlag(key) {
+  try {
+    return sessionStorage.getItem(key) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeSessionFlag(key, value) {
+  try {
+    sessionStorage.setItem(key, value)
+  } catch {
+    // 隐私模式或受限 WebView 下忽略存储异常，不影响主认证跳转
+  }
+}
+
+function removeSessionFlag(key) {
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    // 同上
+  }
+}
+
+// 移动端与今日校园内置 WebView 常拦截 window.open 弹窗，改用同窗口顶层重定向进入 CAS。
+export function redirectToCasLogin(loc = window.location, entryUrl = getCasEntryUrl()) {
+  loc.replace(entryUrl)
 }
 
 /**
- * 轮询主窗口的服务端会话：弹窗里完成学校统一认证后，
- * 同域 Cookie 立即对主窗口生效，主窗口探活成功即认为登录完成。
- * 返回：登录成功 → 会话数据；用户关闭弹窗或超时 → null。
+ * 提取并清理后端 CAS 回调携带的 sso / ssoError 参数。
+ * 兼容标准 query（/checkin/?sso=1）与 hash query（#/login?ssoError=...）。
  */
-export function watchCasPopup(popup, { intervalMs = 1500, timeoutMs = 120000 } = {}) {
-  return new Promise(resolve => {
-    const startedAt = Date.now()
-    const timer = setInterval(async () => {
-      const session = await probeSession()
-      if (session?.student?.id) {
-        clearInterval(timer)
-        if (popup && !popup.closed) popup.close()
-        resolve(session)
-        return
-      }
-      const timedOut = Date.now() - startedAt > timeoutMs
-      if (timedOut || (popup && popup.closed)) {
-        clearInterval(timer)
-        resolve(null)
-      }
-    }, intervalMs)
-  })
+export function extractCasCallbackState(routeQuery = {}, loc = window.location, hist = window.history) {
+  const searchParams = new URLSearchParams(loc?.search || '')
+  const hasSsoSuccess = searchParams.get('sso') === '1' || routeQuery?.sso === '1'
+  const rawError = searchParams.get('ssoError') || (routeQuery?.ssoError ? String(routeQuery.ssoError) : '')
+
+  if (searchParams.has('sso') || searchParams.has('ssoError')) {
+    searchParams.delete('sso')
+    searchParams.delete('ssoError')
+    const remaining = searchParams.toString()
+    const cleanUrl = `${loc.pathname || '/'}${remaining ? `?${remaining}` : ''}${loc.hash || ''}`
+    if (typeof hist?.replaceState === 'function') {
+      hist.replaceState(null, '', cleanUrl)
+    }
+  }
+
+  return {
+    hasSsoSuccess,
+    ssoError: rawError
+  }
+}
+
+export function markManualLogout() {
+  writeSessionFlag(MANUAL_LOGOUT_KEY, '1')
+}
+
+export function clearManualLogout() {
+  removeSessionFlag(MANUAL_LOGOUT_KEY)
+}
+
+export function hasManualLogout() {
+  return readSessionFlag(MANUAL_LOGOUT_KEY) === '1'
+}
+
+export function setPendingCasError(message) {
+  if (message) writeSessionFlag(PENDING_ERROR_KEY, String(message))
+}
+
+export function consumePendingCasError() {
+  const message = readSessionFlag(PENDING_ERROR_KEY)
+  if (message) removeSessionFlag(PENDING_ERROR_KEY)
+  return message
 }

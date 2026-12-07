@@ -55,7 +55,9 @@ import { BadgeCheck, IdCard, LogOut, UserRound } from '@lucide/vue'
 import AppHeader from '@/components/AppHeader.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MobileNav from '@/components/MobileNav.vue'
+import { markSessionUnverified } from '@/router'
 import { logout } from '@/services/api'
+import { markManualLogout } from '@/services/casAuth'
 import { useNotifier } from '@/services/notifier'
 import { clearLoginState, getStoredStudent } from '@/services/storage'
 
@@ -73,6 +75,8 @@ async function handleLogout() {
     clearLoginState()
     console.error('退出登录失败', error)
   } finally {
+    markManualLogout()
+    markSessionUnverified()
     loggingOut.value = false
     showToast('已退出登录', 'success')
     await router.replace({ name: 'login' })

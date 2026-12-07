@@ -117,18 +117,23 @@ function mapUserInfo(info) {
 }
 
 // 静默探活：检测服务端会话是否仍然有效（统一认证登录过、PC 端登录后换端打开等场景）。
-// requiresAuth:false 避免未登录时触发踢回登录页的副作用；失败一律返回 null。
+// requiresAuth:false 避免未登录时触发踢回登录页的副作用；成功时同步本地学生与角色缓存。
 export async function probeSession() {
   try {
-    return mapUserInfo(await request({ url: '/sign/info', requiresAuth: false }))
+    const session = mapUserInfo(await request({ url: '/sign/info', requiresAuth: false }))
+    if (session?.student?.id) {
+      setStoredStudent(session.student)
+      setStoredRoles(session.roles)
+    }
+    return session
   } catch {
     return null
   }
 }
 
-// 统一认证入口（同域反代路径），在弹窗/新窗口中打开学校 CAS 会话链路
+// 统一认证入口（同域反代路径），带上 target=h5 以便服务端回调跳回 H5 打卡端
 export function getCasEntryUrl() {
-  return `${API_BASE_URL}/sign/casLogin`
+  return `${API_BASE_URL}/sign/casLogin?target=h5`
 }
 
 export function logout() {

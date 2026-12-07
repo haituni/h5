@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const baseUrl = 'http://localhost:5174'
-const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+const browserCandidates = process.platform === 'win32'
+  ? [
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    ]
+  : [
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    ]
+const edgePath = process.env.PLAYWRIGHT_BROWSER_PATH || browserCandidates.find(p => existsSync(p))
 const screenshotDir = fileURLToPath(new URL('../artifacts/', import.meta.url))
 const pixelPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAwMDAxMDAwMAAAAwBAQDJ/pLvAAAAAElFTkSuQmCC',
@@ -114,6 +125,7 @@ try {
   await assertNoOverflow(page, '桌面打卡页')
 
   await page.getByRole('button', { name: '重新定位' }).click()
+  await page.getByRole('button', { name: '允许定位' }).click()
   await page.getByText('定位成功').waitFor()
   await page.locator('input[type="file"]').setInputFiles({ name: 'scene.png', mimeType: 'image/png', buffer: pixelPng })
   const submitButton = page.getByRole('button', { name: '提交签到' })
@@ -146,8 +158,71 @@ try {
   await mobilePage.screenshot({ path: `${screenshotDir}mobile-profile.png`, fullPage: true })
   await mobile.close()
 
+  console.log('Checking CAS seamless login and error fallback...')
+  const casContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    locale: 'zh-CN'
+  })
+  casContext.setDefaultTimeout(10000)
+  let casAuthed = false
+  let redirectedToCasEntry = false
+  await casContext.route('**/*', async route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/sign/casLogin') {
+      redirectedToCasEntry = url.searchParams.get('target') === 'h5'
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Mock CAS</body></html>' })
+      return
+    }
+    if (url.pathname === '/api/sign/info') {
+      if (!casAuthed) {
+        await route.fulfill({ status: 401, json: { code: 401, msg: '未登录' } })
+        return
+      }
+      await route.fulfill({
+        status: 200,
+        json: {
+          status: 200,
+          message: 'success',
+          data: { userInfo: { id: 1002, account: '20240002', name: '李四' }, roles: ['student'], menuList: [] }
+        }
+      })
+      return
+    }
+    if (url.pathname.startsWith('/api/')) {
+      await route.fulfill({ status: 200, json: { status: 200, message: 'success', data: [] } })
+      return
+    }
+    await route.continue()
+  })
+
+  const casPage = await casContext.newPage()
+  casPage.on('console', message => {
+    const text = message.text()
+    if (message.type() === 'error' && !text.includes('401 (Unauthorized)')) {
+      failures.push(`cas console: ${text}`)
+    }
+  })
+  casPage.on('pageerror', error => failures.push(`cas pageerror: ${error.message}`))
+
+  // 1) 未登录进入打卡页应自动跳转统一认证入口 /api/sign/casLogin?target=h5
+  await casPage.goto(`${baseUrl}/#/checkin`, { waitUntil: 'networkidle' })
+  assert.equal(redirectedToCasEntry, true, '未登录进入 H5 应自动重定向到 /api/sign/casLogin?target=h5')
+
+  // 2) CAS 失败带 ssoError 返回登录页应停留并提示，不发生死循环
+  await casPage.goto(`${baseUrl}/?ssoError=${encodeURIComponent('该学工号尚未开通本系统账号')}#/login`, { waitUntil: 'networkidle' })
+  await casPage.getByText('该学工号尚未开通本系统账号').waitFor()
+  assert.ok(casPage.url().includes('#/login'), 'ssoError 时应停留在登录页')
+
+  // 3) CAS 成功回调 ?sso=1 应自动探测会话、写入本地缓存并直达打卡页
+  casAuthed = true
+  await casPage.goto(`${baseUrl}/?sso=1`, { waitUntil: 'networkidle' })
+  await casPage.waitForURL('**/#/checkin')
+  const storedStudent = await casPage.evaluate(() => localStorage.getItem('student'))
+  assert.ok(storedStudent && storedStudent.includes('20240002'), 'CAS 登录后应同步写入 localStorage.student')
+  await casContext.close()
+
   assert.deepEqual(failures, [], failures.join('\n'))
-  console.log('UI verification passed: login, check-in, upload, profile, logout, desktop and mobile layouts.')
+  console.log('UI verification passed: login, check-in, upload, profile, logout, CAS SSO, desktop and mobile layouts.')
 } finally {
   await browser.close()
 }
