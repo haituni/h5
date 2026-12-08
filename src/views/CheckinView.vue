@@ -524,7 +524,7 @@ async function submit() {
     const internshipId = currentPost.value.internshipId ?? currentPost.value.mainInternshipId ?? currentPost.value.internship_id
     let auditSubmitted = true
     try {
-      await submitSignAudit(signId, internshipId)
+      await submitSignAudit(signId, internshipId, true)
     } catch (auditError) {
       auditSubmitted = false
       showToast(auditError.message || '打卡已保存，但审核提交失败，请联系管理员处理', 'error', 4200)

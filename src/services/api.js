@@ -220,8 +220,8 @@ export function updateSignAuditStatus(auditId) {
   })
 }
 
-export function submitSignAudit(signId, internshipId) {
-  const node = { signId: Number(signId) }
+export function submitSignAudit(signId, internshipId, autoPass = false) {
+  const node = { signId: Number(signId), autoPass }
   if (internshipId != null && internshipId !== '') node.internshipId = Number(internshipId)
   return request({
     url: '/main-sign/submit-audit',

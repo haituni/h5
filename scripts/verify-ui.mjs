@@ -75,6 +75,8 @@ async function createContext(viewport) {
     } else if (apiPath === '/common/saveOneRecord' && url.searchParams.get('tblName') === 'MainSign') {
       data = { id: 501 }
     } else if (apiPath === '/main-sign/submit-audit') {
+      const body = request.postDataJSON()
+      assert.equal(body?.node?.autoPass, true, 'H5 打卡提交审核应传 autoPass: true')
       submitted = true
       data = {}
     } else if (apiPath === '/sign/logout') {
