@@ -101,6 +101,7 @@ import {
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import { login, probeSession } from '@/services/api'
 import { clearManualLogout, consumePendingCasError, redirectToCasLogin } from '@/services/casAuth'
+import { isTeacherUser } from '@/services/storage'
 import { useNotifier } from '@/services/notifier'
 
 const router = useRouter()
@@ -141,7 +142,7 @@ async function handleCasLogin() {
     if (session?.student?.id) {
       resetCasLoading()
       showToast('登录成功', 'success')
-      await router.replace({ name: 'checkin' })
+      await router.replace({ name: isTeacherUser() ? 'teacher' : 'checkin' })
       return
     }
     casStatus.value = '正在前往统一认证…'
@@ -173,7 +174,7 @@ async function handleLogin() {
     const data = await login(account, credential)
     if (!data?.student) throw new Error('登录返回数据不完整')
     clearManualLogout()
-    await router.replace({ name: 'checkin' })
+    await router.replace({ name: isTeacherUser() ? 'teacher' : 'checkin' })
   } catch (error) {
     showToast(error.message || '登录失败', 'error')
   } finally {

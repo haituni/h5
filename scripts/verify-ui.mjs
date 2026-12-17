@@ -32,7 +32,7 @@ const browser = await chromium.launch({
   args: ['--disable-gpu', '--no-first-run']
 })
 
-async function createContext(viewport) {
+async function createContext(viewport, options = {}) {
   const context = await browser.newContext({
     viewport,
     locale: 'zh-CN',
@@ -41,6 +41,7 @@ async function createContext(viewport) {
   })
   context.setDefaultTimeout(10000)
   let submitted = false
+  let uploadCount = 0
 
   await context.route('**/api/**', async route => {
     const request = route.request()
@@ -58,12 +59,45 @@ async function createContext(viewport) {
       return
     }
 
+    if (apiPath === '/main-sign/static-map') {
+      await route.fulfill({ status: 200, headers: corsHeaders, contentType: 'image/png', body: pixelPng })
+      return
+    }
+
     let data = null
     if (apiPath === '/sign/login') data = 'login success'
     else if (apiPath === '/sign/info') {
-      data = { userInfo: { id: 1001, account: '20240001', name: '张三' }, roles: ['student'], menuList: [] }
+      data = options.teacher
+        ? { userInfo: { id: 2001, account: 'Laoshi1', name: '刘老师', jobCode: 'COUNSELOR' }, roles: [{ code: 'COUNSELOR' }], menuList: [] }
+        : { userInfo: { id: 1001, account: '20240001', name: '张三', jobCode: 'student' }, roles: ['student'], menuList: [] }
+    } else if (options.teacher && apiPath.includes('ViewRelCounselorClass')) {
+      data = [{ id: 5, classId: 11, className: '软件工程1班', counselorId: 2001 }]
+    } else if (options.teacher && apiPath.includes('attendance-stats')) {
+      const today = new Date()
+      const pad = (n) => String(n).padStart(2, '0')
+      const statDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
+      const base = { classId: 11, className: '软件工程1班', internshipId: 401, internshipName: '岗位实习A', statDate, schoolTeacherName: '刘老师' }
+      data = {
+        content: [
+          { ...base, stuInternshipId: 301, studentId: 1001, studentName: '张三', studentAccount: '20240001', internshipPostId: 501, internshipPostName: '跨境电商运营', companyName: '某跨境电商有限公司', signInTime: `${statDate} 08:01:00`, signOutTime: null, signedIn: 1, signedOut: 0, signStatus: 'FULL', signCount: 1, signOutRequired: false },
+          { ...base, stuInternshipId: 302, studentId: 1002, studentName: '李四', studentAccount: '20240002', internshipPostId: 502, internshipPostName: '数据标注', companyName: null, signInTime: `${statDate} 08:05:00`, signOutTime: `${statDate} 17:30:00`, signedIn: 1, signedOut: 1, signStatus: 'FULL', signCount: 2, signOutRequired: true }
+        ],
+        totalElements: 2,
+        page: { totalElements: 2, totalPages: 1, number: 0, size: 500 },
+        summary: { total: 3, full: 2, partial: 0, none: 1 }
+      }
+    } else if (options.teacher && apiPath.includes('remind-targets')) {
+      data = {
+        content: [
+          { studentName: '王五', studentAccount: '20240003', className: '软件工程1班', signStatus: 'NONE', signInTime: null, signOutTime: null, phone: null }
+        ],
+        total: 1,
+        missingPhone: 1
+      }
+    } else if (options.teacher && apiPath.includes('remind-incomplete')) {
+      data = { receiverCount: 1, skippedNoAccount: 0, batchCount: 1, dryRun: true, sent: false }
     } else if (apiPath.includes('ViewVerifyProcessRelStuInternshipPostMerge')) {
-      data = [{ relationId: 301, internshipId: 401, internshipName: '软件工程实训', internshipPostName: '前端开发' }]
+      data = [{ relationId: 301, internshipId: 401, internshipName: '软件工程实训', internshipPostName: '前端开发', intTypeName: options.intTypeName }]
     } else if (apiPath.includes('ViewRelProcessInternship')) {
       const start = new Date(Date.now() - 86400000).toISOString()
       const end = new Date(Date.now() + 86400000).toISOString()
@@ -71,6 +105,7 @@ async function createContext(viewport) {
     } else if (apiPath.includes('ViewVerifyMainSignMerge')) {
       data = submitted ? [{ id: 501, relationId: 501, stuInternshipId: 301, signType: 1, isAudit: 0, createTime: new Date().toISOString() }] : []
     } else if (apiPath === '/common/minio/upload') {
+      uploadCount += 1
       data = 701
     } else if (apiPath === '/common/saveOneRecord' && url.searchParams.get('tblName') === 'MainSign') {
       data = { id: 501 }
@@ -89,6 +124,7 @@ async function createContext(viewport) {
     await route.fulfill({ status: 200, headers: corsHeaders, json: { status: 200, message: 'success', data } })
   })
 
+  context.uploadCount = () => uploadCount
   return context
 }
 
@@ -113,7 +149,7 @@ const failures = []
 
 try {
   console.log('Checking desktop layout and workflow...')
-  const desktop = await createContext({ width: 1440, height: 1000 })
+  const desktop = await createContext({ width: 1440, height: 1000 }, { intTypeName: '校内实习' })
   const page = await desktop.newPage()
   page.on('console', message => {
     if (message.type() === 'error') failures.push(`desktop console: ${message.text()}`)
@@ -125,17 +161,36 @@ try {
   await page.screenshot({ path: `${screenshotDir}desktop-login.png`, fullPage: true })
   await login(page)
   await assertNoOverflow(page, '桌面打卡页')
+  // 校内实习：签到 + 签退；照片为建议项，不选照片也可提交
+  assert.equal(await page.getByRole('button', { name: '签退', exact: true }).isDisabled(), true, '校内实习签到前签退应不可用')
 
   await page.getByRole('button', { name: '重新定位' }).click()
   await page.getByRole('button', { name: '允许定位' }).click()
   await page.getByText('定位成功').waitFor()
-  await page.locator('input[type="file"]').setInputFiles({ name: 'scene.png', mimeType: 'image/png', buffer: pixelPng })
+  // 定位后不展示裸经纬度，而是「已获取定位 + 查看地图」链接（GCJ-02 换算后的高德标点）
+  await page.getByText('已获取定位').waitFor()
+  assert.equal(await page.getByText('31.2304').count(), 0, '页面不应展示原始经纬度')
+  const mapLink = page.getByRole('link', { name: '查看地图' })
+  await mapLink.waitFor()
+  assert.ok((await mapLink.getAttribute('href')).includes('amap.com'), '应生成高德地图链接')
+  // 内嵌小地图图片应加载成功
+  const miniMap = page.locator('img.location-map-img')
+  await miniMap.waitFor()
+  await page.waitForFunction(() => {
+    const img = document.querySelector('img.location-map-img')
+    return img && img.complete && img.naturalWidth > 0
+  }, undefined, { timeout: 5000 })
+  const miniMapSrc = await miniMap.getAttribute('src')
+  assert.ok(miniMapSrc.includes('/main-sign/static-map?lat=31.230416'), '小地图应走后端静态地图接口')
   const submitButton = page.getByRole('button', { name: '提交签到' })
   await submitButton.waitFor()
-  assert.equal(await submitButton.isEnabled(), true, '定位和照片就绪后提交按钮应可用')
+  assert.equal(await submitButton.isEnabled(), true, '仅定位、未选照片时提交按钮应可用（照片为建议项）')
   await submitButton.click()
   await page.getByText('提交成功').waitFor()
   await page.getByText('待审核').waitFor()
+  assert.equal(desktop.uploadCount(), 0, '未选照片时不应发起上传')
+  await page.getByRole('button', { name: '提交签退' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '签退', exact: true }).isEnabled(), true, '校内实习签到后签退应可用')
   await page.screenshot({ path: `${screenshotDir}desktop-checkin.png`, fullPage: true })
 
   await page.getByRole('link', { name: '个人信息' }).click()
@@ -146,7 +201,7 @@ try {
   await desktop.close()
 
   console.log('Checking mobile layout and workflow...')
-  const mobile = await createContext({ width: 390, height: 844 })
+  const mobile = await createContext({ width: 390, height: 844 }, { intTypeName: '校外实习' })
   const mobilePage = await mobile.newPage()
   mobilePage.on('console', message => {
     if (message.type() === 'error') failures.push(`mobile console: ${message.text()}`)
@@ -154,11 +209,57 @@ try {
   mobilePage.on('pageerror', error => failures.push(`mobile pageerror: ${error.message}`))
   await login(mobilePage)
   await assertNoOverflow(mobilePage, '手机打卡页')
+  // 校外实习：只需签到，选了照片则正常上传
+  await mobilePage.getByText('校外实习只需签到，无需签退').waitFor()
+  assert.equal(await mobilePage.getByRole('button', { name: '签退' }).count(), 0, '校外实习不应出现签退按钮')
   await mobilePage.screenshot({ path: `${screenshotDir}mobile-checkin.png`, fullPage: true })
+
+  await mobilePage.getByRole('button', { name: '重新定位' }).click()
+  await mobilePage.getByRole('button', { name: '允许定位' }).click()
+  await mobilePage.getByText('定位成功').waitFor()
+  await mobilePage.locator('input[type="file"]').setInputFiles({ name: 'scene.png', mimeType: 'image/png', buffer: pixelPng })
+  await mobilePage.getByRole('button', { name: '提交签到' }).click()
+  await mobilePage.getByText('提交成功').waitFor()
+  assert.equal(mobile.uploadCount(), 1, '选择了照片应上传一次')
+  assert.equal(await mobilePage.getByRole('button', { name: '签退' }).count(), 0, '校外实习签到后仍不应出现签退按钮')
+  await mobilePage.getByText('已签到，无需签退').waitFor()
+
   await mobilePage.getByRole('link', { name: '个人' }).click()
   await assertNoOverflow(mobilePage, '手机个人页')
   await mobilePage.screenshot({ path: `${screenshotDir}mobile-profile.png`, fullPage: true })
   await mobile.close()
+
+  console.log('Checking teacher (H5) check-in view...')
+  const tctx = await createContext({ width: 390, height: 900 }, { intTypeName: '校外实习', teacher: true })
+  const tPage = await tctx.newPage()
+  tPage.on('console', message => {
+    if (message.type() === 'error') failures.push(`teacher console: ${message.text()}`)
+  })
+  tPage.on('pageerror', error => failures.push(`teacher pageerror: ${error.message}`))
+  await tPage.goto(`${baseUrl}/#/login`, { waitUntil: 'networkidle' })
+  await tPage.getByPlaceholder('请输入学号').fill('Laoshi1')
+  await tPage.getByPlaceholder('请输入密码').fill('123456')
+  await tPage.getByRole('button', { name: '登录', exact: true }).click()
+  await tPage.waitForURL('**/#/teacher')
+  await tPage.getByText('张三').first().waitFor()
+  await assertNoOverflow(tPage, '手机老师查看页')
+  // 身份卡与汇总
+  await tPage.getByText('辅导员', { exact: true }).first().waitFor()
+  await tPage.getByText('已签到（无需签退）').waitFor()
+  await tPage.getByText('未打卡', { exact: true }).waitFor()
+  await tPage.screenshot({ path: `${screenshotDir}mobile-teacher.png`, fullPage: true })
+  // 未打卡名单（电话）
+  await tPage.getByRole('button', { name: '提醒未打卡' }).click()
+  await tPage.getByText('未打卡学生名单').waitFor()
+  await tPage.getByText('共 1 名学生未完成当日打卡').waitFor()
+  const tel = tPage.getByRole('link', { name: /1\d{10}/ })
+  await tel.waitFor().catch(() => {})
+  await tPage.getByText('未登记', { exact: true }).waitFor()
+  await tPage.screenshot({ path: `${screenshotDir}mobile-teacher-dialog.png` })
+  await tPage.getByRole('button', { name: '发送系统提醒' }).click()
+  await tPage.getByText('提醒已预览（未实际发送）：目标 1 人').waitFor()
+  await tPage.getByRole('button', { name: '关闭' }).click()
+  console.log('Teacher (H5) check-in view passed.')
 
   console.log('Checking CAS seamless login and error fallback...')
   const casContext = await browser.newContext({
@@ -224,7 +325,7 @@ try {
   await casContext.close()
 
   assert.deepEqual(failures, [], failures.join('\n'))
-  console.log('UI verification passed: login, check-in, upload, profile, logout, CAS SSO, desktop and mobile layouts.')
+  console.log('UI verification passed: login, check-in (photo optional / on-campus sign-out / off-campus sign-in only), upload, profile, logout, CAS SSO, desktop and mobile layouts.')
 } finally {
   await browser.close()
 }

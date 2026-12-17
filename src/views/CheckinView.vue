@@ -66,7 +66,7 @@
 
             <div class="form-section">
               <label class="form-label">打卡类型</label>
-              <div class="sign-switch" role="group" aria-label="打卡类型">
+              <div class="sign-switch" :class="{ 'sign-switch--single': signInOnly }" role="group" aria-label="打卡类型">
                 <button
                   type="button"
                   :class="{ active: signType === 1, disabled: isDuplicate(1) }"
@@ -78,6 +78,7 @@
                   <CircleCheck v-if="isDuplicate(1)" :size="16" />
                 </button>
                 <button
+                  v-if="!signInOnly"
                   type="button"
                   :class="{ active: signType === 2, disabled: isDuplicate(2) || !hasSignedIn }"
                   :disabled="isDuplicate(2) || !hasSignedIn"
@@ -88,6 +89,7 @@
                   <CircleCheck v-if="isDuplicate(2)" :size="16" />
                 </button>
               </div>
+              <p v-if="signInOnly" class="sign-type-hint">校外实习只需签到，无需签退</p>
             </div>
 
             <div class="form-section">
@@ -101,12 +103,29 @@
               </div>
               <div class="location-value" :class="{ 'location-value--ready': address }">
                 <MapPin :size="20" />
-                <span>{{ address || '点击右上方按钮获取当前位置' }}</span>
+                <span>{{ addressDisplay }}</span>
+                <a
+                  v-if="mapUrl"
+                  class="location-map-link"
+                  :href="mapUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  查看地图
+                </a>
               </div>
+              <!-- 内嵌小地图：后端代理高德静态地图出图（key 不暴露在前端）；未配置 key / 出图失败时自动隐藏 -->
+              <img
+                v-if="mapImgUrl && miniMapVisible"
+                class="location-map-img"
+                :src="mapImgUrl"
+                alt="打卡位置小地图"
+                @error="miniMapVisible = false"
+              />
             </div>
 
             <div class="form-section">
-              <label class="form-label">现场照片</label>
+              <label class="form-label">现场照片（建议上传）</label>
               <div class="photo-row">
                 <div class="photo-preview">
                   <img v-if="photoPath" :src="photoPath" alt="已选择的实训现场照片" />
@@ -116,7 +135,7 @@
                   </div>
                 </div>
                 <div class="photo-action">
-                  <p>请上传清晰的实训现场照片</p>
+                  <p>建议上传清晰的实训现场照片，便于老师核验</p>
                   <div class="photo-buttons">
                     <button class="button button--secondary" type="button" @click="openPhotoPicker">
                       <ImagePlus :size="17" />
@@ -183,7 +202,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Briefcase,
   BriefcaseBusiness,
@@ -205,6 +224,7 @@ import AppHeader from '@/components/AppHeader.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MobileNav from '@/components/MobileNav.vue'
 import {
+  API_BASE_URL,
   getSignProcess,
   getSignRecords,
   getStudentPosts,
@@ -216,6 +236,7 @@ import {
 } from '@/services/api'
 import { useNotifier } from '@/services/notifier'
 import { getStoredStudent } from '@/services/storage'
+import { parseSignCoordinates, buildSignMapUrl } from '@/utils/geo'
 
 const roleFields = [
   'verifyFirstRoleId', 'verifyFirstRoleName',
@@ -252,11 +273,28 @@ const selectedPostIndex = computed(() => {
 const postLabel = computed(() => currentPost.value
   ? postDisplayLabel(currentPost.value)
   : (posts.value.length ? '请选择岗位' : '暂无岗位'))
+// 校外实习只需签到；校内实习需签到 + 签退。取不到分类（intTypeName）时保持签到/签退都可提交。
+const signInOnly = computed(() => currentPost.value?.intTypeName === '校外实习')
 const todayRecords = computed(() => records.value.filter(record => (
   recordBelongsToPost(record, currentPost.value) && recordDateIsToday(record)
 )))
 const hasSignedIn = computed(() => todayRecords.value.some(record => getRecordSignType(record) === 1 && !isReturnedRecord(record)))
+// 定位结果是「纬度, 经度」时，界面上不展示裸坐标，只提示已定位并提供地图链接；文字地址原样展示
+const addressDisplay = computed(() => {
+  if (!address.value) return '点击右上方按钮获取当前位置'
+  return parseSignCoordinates(address.value) ? '已获取定位' : address.value
+})
+const mapUrl = computed(() => buildSignMapUrl(address.value))
+// 内嵌小地图：走后端代理的高德静态地图；加载失败（如未配置 key）自动隐藏
+const miniMapVisible = ref(true)
+const mapImgUrl = computed(() => {
+  const coord = parseSignCoordinates(address.value)
+  if (!coord) return ''
+  return `${API_BASE_URL}/main-sign/static-map?lat=${coord.lat}&lng=${coord.lng}`
+})
+watch(address, () => { miniMapVisible.value = true })
 const todayStatus = computed(() => {
+  if (signInOnly.value) return hasSignedIn.value ? '已签到，无需签退' : '未签到，只需签到'
   const effectiveRecords = todayRecords.value.filter(record => !isReturnedRecord(record))
   const hasSignedOut = effectiveRecords.some(record => getRecordSignType(record) === 2)
   return `${hasSignedIn.value ? '已签到' : '未签到'} / ${hasSignedOut ? '已签退' : '未签退'}`
@@ -278,10 +316,9 @@ const canSubmit = computed(() => Boolean(
   currentPost.value &&
   !processMessage.value &&
   address.value &&
-  photoFile.value &&
   !submitting.value &&
   !isDuplicate(signType.value) &&
-  (signType.value !== 2 || hasSignedIn.value)
+  (signType.value !== 2 || (hasSignedIn.value && !signInOnly.value))
 ))
 
 function isReturnedRecord(record) {
@@ -378,7 +415,9 @@ async function loadPostDetails() {
   const returned = todayRecords.value
     .filter(isReturnedRecord)
     .sort((a, b) => getRecordSignType(a) === 1 && getRecordSignType(b) !== 1 ? -1 : getRecordSignType(b) === 1 && getRecordSignType(a) !== 1 ? 1 : 0)
-  if (returned.length && !returned.some(record => getRecordSignType(record) === signType.value)) {
+  if (signInOnly.value) {
+    signType.value = 1
+  } else if (returned.length && !returned.some(record => getRecordSignType(record) === signType.value)) {
     signType.value = getRecordSignType(returned[0])
   } else if (isDuplicate(1) && !isDuplicate(2)) {
     signType.value = 2
@@ -496,6 +535,9 @@ async function submit() {
     if (isDuplicate(effectiveSignType)) {
       throw new Error(effectiveSignType === 1 ? '今日已签到，无需重复签到' : '今日已签退，无需重复签退')
     }
+    if (signInOnly.value && effectiveSignType === 2) {
+      throw new Error('校外实习只需签到，无需签退')
+    }
 
     const mainSignId = resolveMainSignId(oldRecord)
     const node = {
@@ -513,9 +555,12 @@ async function submit() {
     const signId = saved?.id ?? saved?.nodeInfo?.id ?? saved?.data?.id ?? node.id
     if (signId == null || signId === '') throw new Error('保存成功但未返回打卡编号')
 
-    const upload = await uploadSignPhoto(photoFile.value, signId)
-    const imageId = parseUploadImageId(upload)
-    if (imageId != null) await updateMainSignImage(signId, imageId)
+    // 照片为建议项，未选择时跳过上传
+    if (photoFile.value) {
+      const upload = await uploadSignPhoto(photoFile.value, signId)
+      const imageId = parseUploadImageId(upload)
+      if (imageId != null) await updateMainSignImage(signId, imageId)
+    }
     if (oldRecord) {
       const auditId = resolveAuditId(oldRecord)
       if (auditId != null && auditId !== '') await updateSignAuditStatus(auditId)
@@ -535,7 +580,7 @@ async function submit() {
     clearPhoto()
     signType.value = 1
     records.value = await getSignRecords(student.value.id, currentPost.value.relationId) || []
-    if (isDuplicate(1) && !isDuplicate(2)) signType.value = 2
+    if (!signInOnly.value && isDuplicate(1) && !isDuplicate(2)) signType.value = 2
   } catch (error) {
     showToast(error.message || '提交失败，请重试', 'error')
   } finally {
@@ -772,6 +817,14 @@ onBeforeUnmount(() => {
   color: #a9b2c0;
 }
 
+.sign-switch--single { grid-template-columns: 1fr; }
+
+.sign-type-hint {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .button--small { min-height: 34px; padding: 0 12px; font-size: 12px; }
 
 .location-value {
@@ -791,6 +844,24 @@ onBeforeUnmount(() => {
 
 .location-value--ready { border-style: solid; border-color: #bad7ce; background: #f1faf7; color: #206b56; }
 .location-value svg { flex: 0 0 auto; }
+
+.location-map-link {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.location-map-img {
+  display: block;
+  width: 100%;
+  height: 150px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  object-fit: cover;
+}
 
 .photo-row {
   display: flex;

@@ -70,6 +70,7 @@ async function request(options) {
   }
 
   if (response.ok && (options.acceptAny2xx || data?.status === 200)) {
+    if (options.raw) return data
     return normalizeListData(data?.data)
   }
 
@@ -227,5 +228,55 @@ export function submitSignAudit(signId, internshipId, autoPass = false) {
     url: '/main-sign/submit-audit',
     method: 'POST',
     data: { node }
+  })
+}
+
+// ---------- 辅导员 / 指导老师：学生打卡查看与提醒 ----------
+// 后端按登录用户 + viewRole 强制裁剪范围；不传 viewRole 时后端自动判别（先辅导员后导师）。
+
+/** 学生打卡出勤统计（含 NONE 应打未打补齐）。raw 保留 summary/page 信封。 */
+export function getSignAttendanceStats(searchKey) {
+  return request({
+    url: '/main-sign/attendance-stats',
+    method: 'POST',
+    data: { node: { searchKey, pageInfo: { page: 1, size: 500 } } },
+    raw: true
+  })
+}
+
+/** 提醒未打卡名单（含联系电话）：只读不发送，范围与统计一致。 */
+export function getSignRemindTargets(searchKey) {
+  return request({
+    url: '/main-sign/remind-targets',
+    method: 'POST',
+    data: { node: { searchKey } },
+    raw: true
+  })
+}
+
+/** 向未完成打卡的学生发送提醒；消息中心未配置时后端返回 dryRun。 */
+export function sendSignRemind(searchKey) {
+  return request({
+    url: '/main-sign/remind-incomplete',
+    method: 'POST',
+    data: { node: { searchKey } }
+  })
+}
+
+/** 辅导员所辖班级（ViewRelCounselorClass）。 */
+export function getCounselorClasses(counselorId) {
+  return request({
+    url: '/common/getSomeRecords/ViewRelCounselorClass',
+    method: 'POST',
+    data: { counselorId, page: 1, size: 500 }
+  })
+}
+
+/** 指导老师的实习项目（ViewVerifyProcessRelIntTeacherStudentMerge，与 PC 端一致）。 */
+export function getTeacherProjects(teacherId) {
+  return request({
+    url: '/common/getSomeRecords/ViewVerifyProcessRelIntTeacherStudentMerge',
+    method: 'POST',
+    data: { teacherId, page: 1, size: 500 }
   })
 }
