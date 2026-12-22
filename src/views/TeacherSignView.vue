@@ -110,7 +110,10 @@
                 <span class="status-tag" :class="`status-tag--${statusClass(row.signStatus)}`">{{ statusText(row) }}</span>
                 <ChevronRight :size="16" class="student-item__chevron" />
               </div>
-              <p class="student-item__meta">{{ row.className }} · {{ row.internshipName }} · <template v-if="row.companyName">{{ row.companyName }} · </template>{{ row.internshipPostName }}</p>
+              <p class="student-item__meta">{{ row.className }} · {{ row.internshipName }}</p>
+              <p class="student-item__meta" :class="{ 'student-item__meta--gap': row.companyName }">
+                <template v-if="row.companyName">{{ row.companyName }} · </template>{{ row.internshipPostName }}
+              </p>
               <p class="student-item__time">
                 签到 {{ row.signInTime ? formatTime(row.signInTime) : '—' }}
                 <template v-if="row.signOutRequired !== false">｜签退 {{ row.signOutTime ? formatTime(row.signOutTime) : '—' }}</template>
@@ -629,7 +632,8 @@ onMounted(async () => {
 .status-tag--warn { background: #fff4e7; color: #ad5a06; }
 .status-tag--bad { background: #fdecec; color: var(--danger); }
 
-.student-item__meta { margin-top: 6px; color: #38465a; font-size: 13px; }
+.student-item__meta { margin: 4px 0 0; color: #38465a; font-size: 13px; line-height: 1.5; }
+.student-item__meta--gap { color: var(--muted); }
 .student-item__time { margin-top: 4px; color: var(--muted); font-size: 12px; }
 
 .list-empty {
@@ -692,9 +696,13 @@ onMounted(async () => {
 .dialog__actions { display: flex; margin-top: 16px; justify-content: flex-end; gap: 10px; }
 
 @media (max-width: 560px) {
-  .overview, .filters, .summary, .list { padding: 18px 16px; }
+  .overview, .filters, .tabs, .summary, .list { padding: 16px; }
   .overview h1 { font-size: 21px; }
   .overview__role { min-width: 0; }
   .filter-grid { grid-template-columns: 1fr; }
+  .filter-actions button { flex: 1 1 0; white-space: nowrap; }
+  .dialog-backdrop { padding: 12px; }
+  .dialog { padding: 16px; }
+  .dialog__actions button { flex: 1 1 0; }
 }
 </style>

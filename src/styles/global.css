@@ -31,6 +31,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  overflow-wrap: break-word;
 }
 
 button,
@@ -40,10 +41,18 @@ select {
   font: inherit;
 }
 
+/* 手机上输入框字号 ≥16px，避免 iOS Safari 聚焦时自动放大页面 */
+input,
+textarea,
+select {
+  font-size: max(16px, 1em);
+}
+
 button,
 a,
 select,
-input[type="file"] {
+input,
+textarea {
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -208,10 +217,9 @@ p {
   right: 0;
   bottom: 0;
   left: 0;
-  display: grid;
+  display: flex;
   height: calc(64px + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
-  grid-template-columns: repeat(2, 1fr);
   border-top: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 -4px 18px rgba(28, 48, 76, 0.06);
@@ -220,6 +228,7 @@ p {
 
 .mobile-nav a {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   flex-direction: column;
