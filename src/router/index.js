@@ -3,6 +3,7 @@ import LoginView from '@/views/LoginView.vue'
 import CheckinView from '@/views/CheckinView.vue'
 import ProfileView from '@/views/ProfileView.vue'
 import TeacherSignView from '@/views/TeacherSignView.vue'
+import ApplyInternshipView from '@/views/ApplyInternshipView.vue'
 import {
   clearManualLogout,
   extractCasCallbackState,
@@ -18,6 +19,7 @@ const router = createRouter({
     { path: '/', redirect: '/checkin' },
     { path: '/login', name: 'login', component: LoginView, meta: { guestOnly: true } },
     { path: '/checkin', name: 'checkin', component: CheckinView, meta: { requiresAuth: true } },
+    { path: '/apply', name: 'apply', component: ApplyInternshipView, meta: { requiresAuth: true } },
     { path: '/teacher', name: 'teacher', component: TeacherSignView, meta: { requiresAuth: true } },
     { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
     { path: '/:pathMatch(.*)*', redirect: '/' }
@@ -27,11 +29,11 @@ const router = createRouter({
 
 let sessionVerified = false
 
-/** 按登录身份分流：辅导员/指导老师进查看页，学生进打卡页。 */
+/** 按登录身份分流：辅导员/指导老师进查看页，学生进打卡/申请页。 */
 function roleRedirect(session, to) {
   const student = session?.student
   const isTeacher = Boolean(student?.id && student?.jobCode && student.jobCode !== 'student')
-  if (isTeacher && to.name === 'checkin') return { name: 'teacher', replace: true }
+  if (isTeacher && (to.name === 'checkin' || to.name === 'apply')) return { name: 'teacher', replace: true }
   if (!isTeacher && to.name === 'teacher') return { name: 'checkin', replace: true }
   return null
 }

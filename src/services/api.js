@@ -280,3 +280,92 @@ export function getTeacherProjects(teacherId) {
     data: { teacherId, page: 1, size: 500 }
   })
 }
+
+// ---------- 学生：自主实习申请（与 PC 端 StuSelfDeclaration 同一套后端接口） ----------
+
+/** 通用视图查询（/common/getSomeRecords/{view}，body 即查询条件 + sort/order/page/size）。 */
+export function getSomeRecordsView(view, data) {
+  return request({
+    url: `/common/getSomeRecords/${view}`,
+    method: 'POST',
+    data
+  })
+}
+
+/** 通用文件上传（multipart，与打卡照片同一接口）。返回原始信封。 */
+export async function uploadFiles(files, relationIds, tableName) {
+  const formData = new FormData()
+  files.forEach((file) => formData.append('files', file))
+  formData.append('relationIds', String(relationIds))
+  formData.append('tableName', tableName)
+
+  const headers = {}
+  const token = getToken()
+  if (token) headers['X-Token'] = token
+
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}/common/minio/upload`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: formData
+    })
+  } catch {
+    throw new Error('附件上传失败')
+  }
+
+  const data = await parseResponse(response)
+  const isUnauthorized = response.status === 401 || data?.code === 401 || data?.status === 4007
+  if (isUnauthorized) {
+    handleUnauthorized()
+    throw new Error(data?.message || data?.msg || '登录已失效，请重新登录')
+  }
+  if (response.ok && data?.status === 200) return data
+  throw new Error(data?.message || data?.msg || '附件上传失败')
+}
+
+/** 附件列表（SysOssFile）。 */
+export function getOssFiles(relationId, tableName) {
+  return request({
+    url: '/common/getSomeRecords/SysOssFile',
+    method: 'POST',
+    data: { relationIds: relationId, tableName, sort: 'id', order: 'ASC' }
+  })
+}
+
+/** 删除已上传附件。 */
+export function deleteOssFiles(ids) {
+  const idList = Array.isArray(ids) ? ids.join(',') : ids
+  return request({
+    url: `/common/minio/deleteFile?ossFileIds=${idList}`,
+    method: 'DELETE'
+  })
+}
+
+/** 提交/重投自主实习申请。返回 { relStuInternshipPostId, isAudit, verifyTypeId, created }。 */
+export function applySelfInternship(node) {
+  return request({
+    url: '/internshipProcess/applySelfInternship',
+    method: 'POST',
+    data: { node }
+  })
+}
+
+/** 编辑已通过的自主实习申请。 */
+export function updateApprovedSelfInternship(node) {
+  return request({
+    url: '/internshipProcess/updateApprovedSelfInternship',
+    method: 'POST',
+    data: { node }
+  })
+}
+
+/** 自主实习的指导老师 / 辅导员联系方式。返回 { teacher, counselor }。 */
+export function selfInternshipContacts(relationId) {
+  return request({
+    url: '/internshipProcess/selfInternshipContacts',
+    method: 'POST',
+    data: { node: { relationId } }
+  })
+}

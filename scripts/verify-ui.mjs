@@ -42,6 +42,7 @@ async function createContext(viewport, options = {}) {
   context.setDefaultTimeout(10000)
   let submitted = false
   let uploadCount = 0
+  let selfApp = null
 
   await context.route('**/api/**', async route => {
     const request = route.request()
@@ -97,11 +98,49 @@ async function createContext(viewport, options = {}) {
     } else if (options.teacher && apiPath.includes('remind-incomplete')) {
       data = { receiverCount: 1, skippedNoAccount: 0, batchCount: 1, dryRun: true, sent: false }
     } else if (apiPath.includes('ViewVerifyProcessRelStuInternshipPostMerge')) {
-      data = [{ relationId: 301, internshipId: 401, internshipName: '软件工程实训', internshipPostName: '前端开发', intTypeName: options.intTypeName }]
+      const rows = [{
+        relationId: 301, internshipId: 401, internshipName: '软件工程实训', internshipPostName: '前端开发',
+        intTypeName: options.intTypeName, internshipPostCode: 'EXT_POST', isAudit: null
+      }]
+      if (selfApp) {
+        rows.push({
+          relationId: 601, internshipId: 401, internshipName: '软件工程实训', internshipPostCode: 'SELF_INTERNSHIP',
+          internshipPostName: '自主实习', intTypeName: '校外实习', isAudit: selfApp.isAudit, isAllVerified: false,
+          reason: null, selfCompanyName: selfApp.selfCompanyName, selfPostName: selfApp.selfPostName,
+          selfAddress: selfApp.selfAddress, selfRemarks: selfApp.selfRemarks || ''
+        })
+      }
+      data = rows
+    } else if (apiPath === '/common/getSomeRecords/RelIntershipUser') {
+      data = [{ internshipId: 401 }]
+    } else if (apiPath === '/common/getSomeRecords/ViewVerifyProcessRelIntershipUserMerge') {
+      data = [{ internshipId: 401, isAudit: 1, isAllVerified: true }]
+    } else if (apiPath === '/common/getSomeRecords/ViewMainInternship') {
+      data = [{ id: 401, name: '软件工程实训', intTypeName: '校外实习' }]
+    } else if (apiPath === '/common/getSomeRecords/SysOssFile') {
+      data = []
+    } else if (apiPath === '/internshipProcess/applySelfInternship') {
+      const node = request.postDataJSON()?.node || {}
+      assert.ok(node.internshipId === 401, '申请应带实习项目 id')
+      assert.ok(node.selfCompanyName && node.selfPostName && node.selfAddress, '申请应包含单位/岗位/地址')
+      selfApp = { ...node, relationId: 601, isAudit: 0, reason: null, isAllVerified: false }
+      data = { relStuInternshipPostId: 601, isAudit: 0, verifyTypeId: 1, created: true }
+    } else if (apiPath === '/internshipProcess/selfInternshipContacts') {
+      data = { teacher: '李老师', counselor: '陈辅导员' }
+    } else if (apiPath === '/internshipProcess/updateApprovedSelfInternship') {
+      data = { relationId: request.postDataJSON()?.node?.relationId ?? null }
     } else if (apiPath.includes('ViewRelProcessInternship')) {
+      const body = request.postDataJSON() || {}
       const start = new Date(Date.now() - 86400000).toISOString()
-      const end = new Date(Date.now() + 86400000).toISOString()
-      data = [{ startTime: start, endTime: end, verifyFirstRoleId: 11, verifyFirstRoleName: '指导教师' }]
+      if (body.processTypeCode === 'EXTERNAL_STUDENT_SELF_DECLARATION') {
+        const end = new Date(Date.now() + 7 * 86400000).toISOString()
+        data = Number(body.internshipId) === 401
+          ? [{ internshipId: 401, processTypeCode: 'EXTERNAL_STUDENT_SELF_DECLARATION', startTime: start, endTime: end, verifyTypeId: 1, verifyFirstRoleId: 11, verifyFirstRoleName: '指导教师' }]
+          : []
+      } else {
+        const end = new Date(Date.now() + 86400000).toISOString()
+        data = [{ startTime: start, endTime: end, verifyFirstRoleId: 11, verifyFirstRoleName: '指导教师' }]
+      }
     } else if (apiPath.includes('ViewVerifyMainSignMerge')) {
       data = submitted ? [{ id: 501, relationId: 501, stuInternshipId: 301, signType: 1, isAudit: 0, createTime: new Date().toISOString() }] : []
     } else if (apiPath === '/common/minio/upload') {
@@ -228,6 +267,38 @@ try {
   await assertNoOverflow(mobilePage, '手机个人页')
   await mobilePage.screenshot({ path: `${screenshotDir}mobile-profile.png`, fullPage: true })
   await mobile.close()
+
+  console.log('Checking student (H5) internship apply view...')
+  const actx = await createContext({ width: 390, height: 900 }, { intTypeName: '校外实习' })
+  const aPage = await actx.newPage()
+  aPage.on('console', message => {
+    if (message.type() === 'error') failures.push(`apply console: ${message.text()}`)
+  })
+  aPage.on('pageerror', error => failures.push(`apply pageerror: ${error.message}`))
+  await aPage.goto(`${baseUrl}/#/login`, { waitUntil: 'networkidle' })
+  await aPage.getByPlaceholder('请输入学号').fill('20240001')
+  await aPage.getByPlaceholder('请输入密码').fill('123456')
+  await aPage.getByRole('button', { name: '登录', exact: true }).click()
+  await aPage.waitForURL('**/#/checkin')
+  // 底部导航点「申请」进入自主实习申请页
+  await aPage.getByRole('link', { name: '申请' }).click()
+  await aPage.waitForURL('**/#/apply')
+  await aPage.getByText('软件工程实训').waitFor()
+  await assertNoOverflow(aPage, '手机申请页')
+  // 填表并提交
+  await aPage.locator('input.input').first().fill('合肥某科技有限公司')
+  await aPage.locator('input.input').nth(1).fill('前端实习生')
+  await aPage.locator('input.input').nth(2).fill('安徽省合肥市高新区望江西路 100 号')
+  await aPage.locator('textarea.input').fill('导师推荐，实习 3 个月')
+  await aPage.getByRole('button', { name: '提交申请' }).click()
+  await aPage.getByText('提交成功').waitFor()
+  // 记录卡刷新出现：待审核 + 联系人 + 填写内容回显
+  await aPage.getByText('待审核', { exact: true }).waitFor()
+  await aPage.getByText('合肥某科技有限公司').waitFor()
+  await aPage.getByText('李老师').waitFor()
+  await aPage.getByText('陈辅导员').waitFor()
+  await aPage.screenshot({ path: `${screenshotDir}mobile-apply.png`, fullPage: true })
+  console.log('Student (H5) internship apply view passed.')
 
   console.log('Checking teacher (H5) check-in view...')
   const tctx = await createContext({ width: 390, height: 900 }, { intTypeName: '校外实习', teacher: true })
