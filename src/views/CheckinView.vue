@@ -247,6 +247,7 @@ import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MobileNav from '@/components/MobileNav.vue'
 import {
   API_BASE_URL,
+  getGeoAddress,
   getSignProcess,
   getSignRecords,
   getStudentPosts,
@@ -310,9 +311,12 @@ function formatHistoryDate(value) {
   return text.length >= 16 ? text.replace('T', ' ').slice(0, 16) : text
 }
 const hasSignedIn = computed(() => todayRecords.value.some(record => getRecordSignType(record) === 1 && !isReturnedRecord(record)))
-// 定位结果是「纬度, 经度」时，界面上不展示裸坐标，只提示已定位并提供地图链接；文字地址原样展示
+// 定位结果是「纬度, 经度」时，界面上不展示裸坐标：优先展示后端转换的文字地址，其次「已获取定位」
+const geoText = ref('')
+let geoSeq = 0
 const addressDisplay = computed(() => {
   if (!address.value) return '点击右上方按钮获取当前位置'
+  if (geoText.value) return geoText.value
   return parseSignCoordinates(address.value) ? '已获取定位' : address.value
 })
 const mapUrl = computed(() => buildSignMapUrl(address.value))
@@ -323,7 +327,19 @@ const mapImgUrl = computed(() => {
   if (!coord) return ''
   return `${API_BASE_URL}/main-sign/static-map?lat=${coord.lat}&lng=${coord.lng}`
 })
-watch(address, () => { miniMapVisible.value = true })
+watch(address, () => {
+  miniMapVisible.value = true
+  if (!address.value) geoText.value = ''
+})
+
+/** 定位成功后向后端换取文字地址（失败静默，保持「已获取定位」）。 */
+async function fetchGeoText() {
+  const coord = parseSignCoordinates(address.value)
+  if (!coord) return
+  const seq = ++geoSeq
+  const text = await getGeoAddress(coord.lat, coord.lng)
+  if (seq === geoSeq && text && address.value) geoText.value = text
+}
 const todayStatus = computed(() => {
   if (signInOnly.value) return hasSignedIn.value ? '已签到，无需签退' : '未签到，只需签到'
   const effectiveRecords = todayRecords.value.filter(record => !isReturnedRecord(record))
@@ -502,11 +518,13 @@ function getLocation() {
 
 function requestLocation() {
   locationLoading.value = true
+  geoText.value = ''
   navigator.geolocation.getCurrentPosition(
     position => {
       address.value = `${position.coords.latitude.toFixed(6)}, ${position.coords.longitude.toFixed(6)}`
       showToast('定位成功', 'success')
       locationLoading.value = false
+      fetchGeoText()
     },
     error => {
       const messages = {

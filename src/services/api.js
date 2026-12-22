@@ -255,6 +255,19 @@ export function getSignAttendanceDetails(searchKey) {
   })
 }
 
+/** 定位坐标转文字地址（后端代理高德；未配置 key / 失败时抛错，由调用方兜底显示）。 */
+export async function getGeoAddress(lat, lng) {
+  try {
+    const data = await request({
+      url: `/main-sign/geo-address?lat=${lat}&lng=${lng}`,
+      method: 'GET'
+    })
+    return data?.address || null
+  } catch {
+    return null
+  }
+}
+
 /** 提醒未打卡名单（含联系电话）：只读不发送，范围与统计一致。 */
 export function getSignRemindTargets(searchKey) {
   return request({

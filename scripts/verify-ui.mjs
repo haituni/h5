@@ -65,6 +65,11 @@ async function createContext(viewport, options = {}) {
       return
     }
 
+    if (apiPath === '/main-sign/geo-address') {
+      await route.fulfill({ status: 200, headers: corsHeaders, json: { status: 200, message: 'success', data: { address: '上海市黄浦区南京东路街道人民广场' } } })
+      return
+    }
+
     let data = null
     if (apiPath === '/sign/login') data = 'login success'
     else if (apiPath === '/sign/info') {
@@ -245,9 +250,10 @@ try {
   await page.getByRole('button', { name: '重新定位' }).click()
   await page.getByRole('button', { name: '允许定位' }).click()
   await page.getByText('定位成功').waitFor()
-  // 定位后不展示裸经纬度，而是「已获取定位 + 查看地图」链接（GCJ-02 换算后的高德标点）
-  await page.getByText('已获取定位').waitFor()
+  // 定位后不展示裸经纬度：展示后端转换的文字地址 + 查看地图链接 + 内嵌小地图
+  await page.getByText('上海市黄浦区南京东路街道人民广场').waitFor()
   assert.equal(await page.getByText('31.2304').count(), 0, '页面不应展示原始经纬度')
+  assert.equal(await page.getByText('已获取定位').count(), 0, '文字地址到位后不应再显示「已获取定位」')
   const mapLink = page.getByRole('link', { name: '查看地图' })
   await mapLink.waitFor()
   assert.ok((await mapLink.getAttribute('href')).includes('amap.com'), '应生成高德地图链接')
