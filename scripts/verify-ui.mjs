@@ -346,7 +346,7 @@ try {
   await aPage.getByRole('button', { name: '提交申请' }).click()
   await aPage.getByText('提交成功').waitFor()
   // 记录卡刷新出现：待审核 + 联系人 + 填写内容回显
-  await aPage.getByText('待审核', { exact: true }).waitFor()
+  await aPage.getByText('待审核', { exact: true }).first().waitFor()
   await aPage.getByText('合肥某科技有限公司').waitFor()
   await aPage.getByText('李老师').waitFor()
   await aPage.getByText('陈辅导员').waitFor()
@@ -383,7 +383,8 @@ try {
   assert.equal(await tPage.getByText('王五').count(), 0, '已打卡页签不应显示王五')
   await tPage.getByRole('button', { name: '全部', exact: true }).click()
   await tPage.getByText('王五').waitFor()
-  // 学号/工号筛选
+  // 学号/工号筛选（筛选面板默认收纳，先展开）
+  await tPage.locator('.filter-toggle').click()
   await tPage.getByPlaceholder('输入学号/工号').fill('20240002')
   await tPage.getByRole('button', { name: '刷新' }).click()
   await tPage.getByText('李四').waitFor()
@@ -402,7 +403,7 @@ try {
   await tPage.getByRole('button', { name: '关闭' }).click()
   await tPage.waitForTimeout(300)
   // 「提醒」页签：未打卡名单（电话）
-  await tPage.getByRole('button', { name: '提醒未打卡' }).click()
+  await tPage.getByRole('button', { name: '提醒', exact: true }).click()
   await tPage.getByText('未打卡学生名单').waitFor()
   await tPage.getByText('共 1 名学生未完成打卡，可直接拨打下方电话').waitFor()
   const tel = tPage.getByRole('link', { name: /1\d{10}/ })

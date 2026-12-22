@@ -176,29 +176,20 @@
       </template>
     </main>
 
-    <!-- 吸底操作栏 -->
-    <div v-if="!initialLoading" class="action-bar">
-      <template v-if="pageTab === 'stats'">
-        <div class="action-bar__status"><Bell :size="15" /><span>给当天未打卡的学生发提醒</span></div>
-        <button class="button button--primary action-bar__main" type="button" :disabled="!canRemind" :title="remindDisabledTip" @click="goRemindTab">
-          <Bell :size="16" />
-          提醒未打卡
-        </button>
-      </template>
-      <template v-else>
-        <div class="action-bar__status"><Send :size="15" /><span>名单 {{ targets.length }} 人<template v-if="targetsMissingPhone"> · {{ targetsMissingPhone }} 人未登记电话</template></span></div>
-        <button
-          class="button button--primary action-bar__main"
-          type="button"
-          :disabled="!targets.length || remindSending || statDate !== todayStr"
-          :title="statDate !== todayStr ? '仅可提醒当天未打卡学生' : ''"
-          @click="sendRemind"
-        >
-          <LoadingSpinner v-if="remindSending" :size="16" />
-          <Send v-else :size="16" />
-          发送系统提醒
-        </button>
-      </template>
+    <!-- 吸底操作栏（仅提醒页签）：发送系统提醒 -->
+    <div v-if="pageTab === 'remind' && !initialLoading" class="action-bar">
+      <div class="action-bar__status"><Send :size="15" /><span>名单 {{ targets.length }} 人<template v-if="targetsMissingPhone"> · {{ targetsMissingPhone }} 人未登记电话</template></span></div>
+      <button
+        class="button button--primary action-bar__main"
+        type="button"
+        :disabled="!targets.length || remindSending || statDate !== todayStr"
+        :title="statDate !== todayStr ? '仅可提醒当天未打卡学生' : ''"
+        @click="sendRemind"
+      >
+        <LoadingSpinner v-if="remindSending" :size="16" />
+        <Send v-else :size="16" />
+        发送系统提醒
+      </button>
     </div>
 
     <!-- 当日打卡明细弹窗 -->
@@ -253,7 +244,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import {
-  Bell,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -478,11 +468,6 @@ function switchPageTab(tab) {
   if (pageTab.value === tab) return
   pageTab.value = tab
   if (tab === 'remind') loadRemindTargets()
-}
-
-function goRemindTab() {
-  pageTab.value = 'remind'
-  loadRemindTargets()
 }
 
 /** 加载未打卡名单（进入提醒页签或手动刷新时）。 */
