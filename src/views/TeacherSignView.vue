@@ -2,7 +2,7 @@
   <div class="page-shell">
     <AppHeader :student="student" />
 
-    <main class="page-content teacher-page">
+    <main class="page-content teacher-page" :class="{ 'teacher-page--remind': pageTab === 'remind' }">
       <section class="overview surface">
         <div>
           <p class="overview__eyebrow">{{ dateText }}</p>
@@ -21,8 +21,22 @@
       </div>
 
       <template v-else>
-        <section class="filters surface">
-          <div class="filter-grid">
+        <div class="sub-tabs">
+          <button type="button" :class="{ active: pageTab === 'stats' }" @click="switchPageTab('stats')">统计</button>
+          <button type="button" :class="{ active: pageTab === 'remind' }" @click="switchPageTab('remind')">
+            提醒<span v-if="targets.length" class="sub-tabs__badge">{{ targets.length }}</span>
+          </button>
+        </div>
+
+        <!-- 页签：统计 -->
+        <template v-if="pageTab === 'stats'">
+          <section class="filters surface">
+            <button class="filter-toggle" type="button" @click="filtersOpen = !filtersOpen">
+              <SlidersHorizontal :size="16" />
+              <span class="filter-toggle__summary">{{ filterSummary }}</span>
+              <ChevronDown :size="16" class="filter-toggle__chevron" :class="{ open: filtersOpen }" />
+            </button>
+            <div v-show="filtersOpen" class="filter-grid">
             <label v-if="showRoleSwitch" class="filter-item">
               <span class="filter-label">统计身份</span>
               <div class="role-switch">
@@ -57,27 +71,17 @@
               <input v-model="studentAccount" class="select" type="text" placeholder="输入学号/工号" @keyup.enter="load" />
             </label>
           </div>
-          <div class="filter-actions">
-            <button class="button button--secondary" type="button" :disabled="listLoading" @click="load">
-              <LoadingSpinner v-if="listLoading" :size="16" />
-              <RefreshCw v-else :size="16" />
-              刷新
-            </button>
-            <button
-              class="button button--primary"
-              type="button"
-              :disabled="!canRemind || remindLoading"
-              :title="remindDisabledTip"
-              @click="openRemindDialog"
-            >
-              <Bell :size="16" />
-              提醒未打卡
-            </button>
-          </div>
-          <p v-if="!canQuery" class="filter-hint">{{ cannotQueryTip }}</p>
-        </section>
+            <div class="filter-actions">
+              <button class="button button--secondary" type="button" :disabled="listLoading" @click="load">
+                <LoadingSpinner v-if="listLoading" :size="16" />
+                <RefreshCw v-else :size="16" />
+                刷新
+              </button>
+            </div>
+            <p v-if="!canQuery" class="filter-hint">{{ cannotQueryTip }}</p>
+          </section>
 
-        <section v-if="canQuery" class="summary surface">
+          <section v-if="canQuery" class="summary surface">
           <div class="summary-item"><strong>{{ summary.total }}</strong><span>应打卡人次</span></div>
           <div class="summary-item summary-item--ok"><strong>{{ summary.full }}</strong><span>签到签退齐全</span></div>
           <div class="summary-item summary-item--warn"><strong>{{ summary.partial }}</strong><span>缺一</span></div>
@@ -131,50 +135,70 @@
           </div>
           <p class="list-tip">点击学生卡片可查看当日打卡明细（地址 / 照片）</p>
         </section>
+        </template>
+
+        <!-- 页签：提醒（未打卡名单 + 电话） -->
+        <template v-else>
+          <section class="remind-panel surface">
+            <div class="list-head">
+              <h2>未打卡学生名单</h2>
+              <button class="button button--secondary button--small" type="button" :disabled="remindLoading" @click="loadRemindTargets">
+                <LoadingSpinner v-if="remindLoading" :size="14" />
+                <RefreshCw v-else :size="14" />
+                刷新名单
+              </button>
+            </div>
+            <p class="remind-hint">
+              <template v-if="statDate !== todayStr">仅可提醒当天（{{ todayStr }}）未打卡的学生，当前查看日期为 {{ statDate }}。</template>
+              <template v-else>统计日 {{ statDate }}：共 {{ targets.length }} 名学生未完成打卡，可直接拨打下方电话。<template v-if="targetsMissingPhone">其中 {{ targetsMissingPhone }} 人未登记电话。</template></template>
+            </p>
+            <div v-if="remindLoading" class="loading-panel loading-panel--short">
+              <LoadingSpinner :size="24" />
+              <span>正在获取名单</span>
+            </div>
+            <div v-else-if="targets.length" class="target-list">
+              <div v-for="(target, index) in targets" :key="target.studentAccount" class="target-item">
+                <span class="target-item__index">{{ index + 1 }}</span>
+                <div class="target-item__body">
+                  <strong>{{ target.studentName }}</strong>
+                  <span>{{ target.studentAccount }} · {{ target.className }} · {{ statusText(target) }}</span>
+                </div>
+                <a v-if="target.phone" class="target-item__phone" :href="`tel:${target.phone}`">{{ target.phone }}</a>
+                <span v-else class="target-item__phone target-item__phone--missing">未登记</span>
+              </div>
+            </div>
+            <div v-else class="list-empty">
+              <ClipboardList :size="28" />
+              <p>当前范围内没有未打卡的学生</p>
+            </div>
+          </section>
+        </template>
       </template>
     </main>
 
-    <!-- 未打卡名单（含电话） -->
-    <div v-if="remindDialogVisible" class="dialog-backdrop" @click.self="remindDialogVisible = false">
-      <div class="dialog surface dialog--wide">
-        <h2>未打卡学生名单</h2>
-        <p class="dialog__summary">
-          共 {{ targets.length }} 名学生未完成当日打卡，可直接拨打下方电话。
-          <template v-if="targetsMissingPhone">其中 {{ targetsMissingPhone }} 人未登记电话。</template>
-        </p>
-        <div v-if="remindLoading" class="loading-panel loading-panel--short">
-          <LoadingSpinner :size="24" />
-          <span>正在获取名单</span>
-        </div>
-        <div v-else-if="targets.length" class="target-list">
-          <div v-for="(target, index) in targets" :key="target.studentAccount" class="target-item">
-            <span class="target-item__index">{{ index + 1 }}</span>
-            <div class="target-item__body">
-              <strong>{{ target.studentName }}</strong>
-              <span>{{ target.studentAccount }} · {{ target.className }} · {{ statusText(target) }}</span>
-            </div>
-            <a v-if="target.phone" class="target-item__phone" :href="`tel:${target.phone}`">{{ target.phone }}</a>
-            <span v-else class="target-item__phone target-item__phone--missing">未登记</span>
-          </div>
-        </div>
-        <div v-else class="list-empty">
-          <ClipboardList :size="28" />
-          <p>当前范围内没有未打卡的学生</p>
-        </div>
-        <div class="dialog__actions">
-          <button class="button button--secondary" type="button" @click="remindDialogVisible = false">关闭</button>
-          <button
-            class="button button--primary"
-            type="button"
-            :disabled="!targets.length || remindSending"
-            @click="sendRemind"
-          >
-            <LoadingSpinner v-if="remindSending" :size="16" />
-            <Send v-else :size="16" />
-            发送系统提醒
-          </button>
-        </div>
-      </div>
+    <!-- 吸底操作栏 -->
+    <div v-if="!initialLoading" class="action-bar">
+      <template v-if="pageTab === 'stats'">
+        <div class="action-bar__status"><Bell :size="15" /><span>给当天未打卡的学生发提醒</span></div>
+        <button class="button button--primary action-bar__main" type="button" :disabled="!canRemind" :title="remindDisabledTip" @click="goRemindTab">
+          <Bell :size="16" />
+          提醒未打卡
+        </button>
+      </template>
+      <template v-else>
+        <div class="action-bar__status"><Send :size="15" /><span>名单 {{ targets.length }} 人<template v-if="targetsMissingPhone"> · {{ targetsMissingPhone }} 人未登记电话</template></span></div>
+        <button
+          class="button button--primary action-bar__main"
+          type="button"
+          :disabled="!targets.length || remindSending || statDate !== todayStr"
+          :title="statDate !== todayStr ? '仅可提醒当天未打卡学生' : ''"
+          @click="sendRemind"
+        >
+          <LoadingSpinner v-if="remindSending" :size="16" />
+          <Send v-else :size="16" />
+          发送系统提醒
+        </button>
+      </template>
     </div>
 
     <!-- 当日打卡明细弹窗 -->
@@ -230,10 +254,12 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   Bell,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   RefreshCw,
-  Send
+  Send,
+  SlidersHorizontal
 } from '@lucide/vue'
 import AppHeader from '@/components/AppHeader.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
@@ -261,6 +287,8 @@ const statusTab = ref('ALL') // ALL / SIGNED / NONE
 const page = ref(1)
 const size = 20
 const total = ref(0)
+const pageTab = ref('stats') // stats / remind
+const filtersOpen = ref(false)
 const viewRole = ref('')
 const classId = ref('')
 const internshipId = ref('')
@@ -269,7 +297,6 @@ const initialLoading = ref(true)
 const listLoading = ref(false)
 const remindLoading = ref(false)
 const remindSending = ref(false)
-const remindDialogVisible = ref(false)
 
 const classOptions = ref([])
 const projectOptions = ref([])
@@ -282,6 +309,7 @@ const detailRecords = ref([])
 const detailLoading = ref(false)
 const targets = ref([])
 const targetsMissingPhone = ref(0)
+const remindLoadedFor = ref('')
 
 const dateText = computed(() => {
   const date = new Date()
@@ -429,17 +457,43 @@ function formatTime(value) {
   return String(value).slice(11, 19) || value
 }
 
-async function openRemindDialog() {
-  if (statDate.value !== todayStr) {
-    showToast('仅可提醒当天未打卡学生', 'error')
-    return
+const filterSummary = computed(() => {
+  const parts = []
+  if (showRoleSwitch.value) parts.push(viewRole.value === 'COUNSELOR' ? '辅导员' : '指导老师')
+  if (isCounselor.value) {
+    const cls = classOptions.value.find((c) => String(c.classId) === String(classId.value))
+    parts.push(cls ? cls.className : '全部所辖班级')
   }
-  remindDialogVisible.value = true
+  if (isSchoolTeacher.value) {
+    const proj = projectOptions.value.find((p) => String(p.internshipId) === String(internshipId.value))
+    parts.push(proj ? proj.internshipName : '未选实习项目')
+  }
+  parts.push(`日期 ${statDate.value}`)
+  if (studentName.value.trim()) parts.push(`姓名 ${studentName.value.trim()}`)
+  if (studentAccount.value.trim()) parts.push(`学号 ${studentAccount.value.trim()}`)
+  return parts.join(' · ')
+})
+
+function switchPageTab(tab) {
+  if (pageTab.value === tab) return
+  pageTab.value = tab
+  if (tab === 'remind') loadRemindTargets()
+}
+
+function goRemindTab() {
+  pageTab.value = 'remind'
+  loadRemindTargets()
+}
+
+/** 加载未打卡名单（进入提醒页签或手动刷新时）。 */
+async function loadRemindTargets() {
+  if (!canQuery.value) return
   remindLoading.value = true
   try {
     const data = await getSignRemindTargets(buildSearchKey())
     targets.value = Array.isArray(data?.data?.content) ? data.data.content : []
     targetsMissingPhone.value = Number(data?.data?.missingPhone) || 0
+    remindLoadedFor.value = `${statDate.value}|${studentName.value}|${studentAccount.value}|${classId.value}|${internshipId.value}`
   } catch (error) {
     showToast(error.message || '获取未打卡名单失败', 'error')
   } finally {
@@ -460,6 +514,7 @@ async function sendRemind() {
     } else {
       showToast(`提醒处理完成：目标 ${count} 人`, 'success')
     }
+    loadRemindTargets()
   } catch (error) {
     showToast(error.message || '发送提醒失败', 'error')
   } finally {
@@ -695,8 +750,121 @@ onMounted(async () => {
 
 .dialog__actions { display: flex; margin-top: 16px; justify-content: flex-end; gap: 10px; }
 
+.sub-tabs {
+  position: sticky;
+  top: 68px;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 10px rgba(15, 52, 106, 0.1);
+}
+.sub-tabs button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #66758a;
+  cursor: pointer;
+  font-size: 14px;
+}
+.sub-tabs button.active { background: var(--primary); color: #fff; font-weight: 650; }
+.sub-tabs__badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 12px;
+}
+.sub-tabs button:not(.active) .sub-tabs__badge { background: #eef2f7; color: #607087; }
+
+/* 筛选收纳：默认一行摘要，点开展开 */
+.filter-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #cfd7e3;
+  border-radius: 7px;
+  background: #f7f9fc;
+  color: #38465a;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+.filter-toggle__summary { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-toggle__chevron { flex: 0 0 auto; color: #7f8ca0; transition: transform 0.15s; }
+.filter-toggle__chevron.open { transform: rotate(180deg); }
+.filters .filter-grid, .filters .filter-actions { margin-top: 12px; }
+
+/* 吸底操作栏 */
+.action-bar {
+  position: fixed;
+  z-index: 35;
+  right: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  left: 0;
+  display: flex;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 16px rgba(15, 52, 106, 0.1);
+}
+.action-bar__status {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.action-bar__status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-bar__main { flex: 0 0 auto; min-width: 132px; white-space: nowrap; }
+.action-bar__main:disabled { opacity: 0.5; }
+
+/* 提醒页签 */
+.remind-panel { padding: 20px; }
+.remind-hint { margin: 8px 0 4px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.target-list { margin-top: 10px; }
+.target-item {
+  display: flex;
+  padding: 12px 0;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+.target-item__index {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #eef3f9;
+  color: #607087;
+  font-size: 12px;
+}
+.target-item__body { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.target-item__body strong { font-size: 14px; }
+.target-item__body span { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.target-item__phone { flex: 0 0 auto; color: var(--primary); font-size: 14px; font-weight: 650; }
+.target-item__phone--missing { color: #98a3b2; font-weight: 400; }
+
+/* 提醒页签有吸底栏，预留空间 */
+.teacher-page--remind { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
+
 @media (max-width: 560px) {
-  .overview, .filters, .tabs, .summary, .list { padding: 16px; }
+  .overview, .filters, .tabs, .summary, .list, .remind-panel { padding: 16px; }
   .overview h1 { font-size: 21px; }
   .overview__role { min-width: 0; }
   .filter-grid { grid-template-columns: 1fr; }

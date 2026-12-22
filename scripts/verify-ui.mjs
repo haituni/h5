@@ -251,7 +251,7 @@ try {
   await page.getByRole('button', { name: '允许定位' }).click()
   await page.getByText('定位成功').waitFor()
   // 定位后不展示裸经纬度：展示后端转换的文字地址 + 查看地图链接 + 内嵌小地图
-  await page.getByText('上海市黄浦区南京东路街道人民广场').waitFor()
+  await page.locator('.location-value').getByText('上海市黄浦区南京东路街道人民广场').waitFor()
   assert.equal(await page.getByText('31.2304').count(), 0, '页面不应展示原始经纬度')
   assert.equal(await page.getByText('已获取定位').count(), 0, '文字地址到位后不应再显示「已获取定位」')
   const mapLink = page.getByRole('link', { name: '查看地图' })
@@ -271,15 +271,18 @@ try {
   assert.equal(await submitButton.isEnabled(), true, '仅定位、未选照片时提交按钮应可用（照片为建议项）')
   await submitButton.click()
   await page.getByText('提交成功').waitFor()
-  await page.getByText('待审核').waitFor()
   assert.equal(desktop.uploadCount(), 0, '未选照片时不应发起上传')
-  await page.getByRole('button', { name: '提交签退' }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '签退', exact: true }).isEnabled(), true, '校内实习签到后签退应可用')
-  // 历史记录：昨日签退应出现在「历史记录」区
-  await page.getByText('历史记录').waitFor()
-  await page.getByText('签退', { exact: true }).first().waitFor()
-  assert.equal(await page.getByText('历史记录').count(), 1, '应有历史记录区块')
+  // 「记录」页签：今日记录（待审核）+ 历史记录（昨日签退）
+  await page.getByRole('button', { name: '记录' }).click()
+  await page.getByText('待审核').waitFor()
+  await page.getByText('更早').waitFor()
+  await page.getByText('2026-12-21').waitFor()
   await page.screenshot({ path: `${screenshotDir}desktop-checkin.png`, fullPage: true })
+  // 回到「打卡」页签：签退按钮可用（吸底栏）
+  await page.getByRole('button', { name: '打卡' }).click()
+  await page.getByRole('button', { name: '提交签退' }).waitFor()
+  await page.getByRole('button', { name: '签退', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '签退', exact: true }).isEnabled(), true, '校内实习签到后签退应可用')
 
   await page.getByRole('link', { name: '个人信息' }).click()
   await page.getByRole('heading', { name: '个人信息' }).waitFor()
@@ -398,17 +401,16 @@ try {
   await tPage.screenshot({ path: `${screenshotDir}mobile-teacher-detail.png` })
   await tPage.getByRole('button', { name: '关闭' }).click()
   await tPage.waitForTimeout(300)
-  // 未打卡名单（电话）
+  // 「提醒」页签：未打卡名单（电话）
   await tPage.getByRole('button', { name: '提醒未打卡' }).click()
   await tPage.getByText('未打卡学生名单').waitFor()
-  await tPage.getByText('共 1 名学生未完成当日打卡').waitFor()
+  await tPage.getByText('共 1 名学生未完成打卡，可直接拨打下方电话').waitFor()
   const tel = tPage.getByRole('link', { name: /1\d{10}/ })
   await tel.waitFor().catch(() => {})
   await tPage.getByText('未登记', { exact: true }).waitFor()
   await tPage.screenshot({ path: `${screenshotDir}mobile-teacher-dialog.png` })
   await tPage.getByRole('button', { name: '发送系统提醒' }).click()
   await tPage.getByText('提醒已预览（未实际发送）：目标 1 人').waitFor()
-  await tPage.getByRole('button', { name: '关闭' }).click()
   console.log('Teacher (H5) check-in view passed.')
 
   console.log('Checking CAS seamless login and error fallback...')

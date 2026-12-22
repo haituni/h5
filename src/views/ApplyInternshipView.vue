@@ -2,7 +2,10 @@
   <div class="page-shell">
     <AppHeader :student="student" />
 
-    <main class="page-content apply-page">
+    <main
+      class="page-content apply-page"
+      :class="{ 'apply-page--with-bar': pageTab === 'form' && selectedInternshipId && !readonlyMode && !initialLoading }"
+    >
       <section class="overview surface">
         <div>
           <p class="overview__eyebrow">{{ dateText }}</p>
@@ -16,7 +19,16 @@
         <span>正在加载实习项目</span>
       </div>
 
-      <template v-else>
+      <div v-if="!initialLoading" class="sub-tabs">
+        <button type="button" :class="{ active: pageTab === 'form' }" @click="pageTab = 'form'">申请</button>
+        <button type="button" :class="{ active: pageTab === 'record' }" @click="pageTab = 'record'">
+          我的申请<span v-if="hasRecord" class="sub-tabs__badge">{{ statusText(record.isAudit) }}</span>
+        </button>
+      </div>
+
+      <template v-if="!initialLoading">
+        <!-- 页签：申请（项目选择与状态提示 + 表单） -->
+        <template v-if="pageTab === 'form'">
         <!-- 项目选择与状态提示 -->
         <section class="project-panel surface">
           <div class="section-heading">
@@ -40,8 +52,10 @@
           <p v-else-if="hasOtherApprovedPost" class="hint hint--warn">您在该项目下已有审核通过的实习岗位，无法再申请自主实习</p>
         </section>
 
-        <!-- 我的申请记录 -->
-        <section v-if="selectedInternshipId" class="record-panel surface">
+        </template>
+
+        <!-- 页签：我的申请 -->
+        <section v-if="pageTab === 'record' && selectedInternshipId" class="record-panel surface">
           <div class="list-head">
             <h2>我的申请记录</h2>
             <button class="button button--secondary button--small" type="button" :disabled="recordLoading" @click="loadPage">
@@ -84,7 +98,7 @@
 
         <!-- 申请表单 -->
         <section
-          v-if="selectedInternshipId && !readonlyMode"
+          v-if="pageTab === 'form' && selectedInternshipId && !readonlyMode"
           class="form-panel surface"
         >
           <div class="section-heading">
@@ -125,19 +139,30 @@
             </div>
           </div>
 
-          <button class="button button--primary button--block" type="button" :disabled="submitting" @click="submit">
-            <LoadingSpinner v-if="submitting" :size="16" />
-            <Send v-else :size="16" />
-            {{ submitLabel }}
-          </button>
         </section>
 
-        <section v-else-if="selectedInternshipId && readonlyMode && hasRecord" class="form-panel surface">
+        <section v-else-if="pageTab === 'form' && selectedInternshipId && readonlyMode && hasRecord" class="form-panel surface">
           <p class="hint">当前申请处于「{{ statusText(record.isAudit) }}」状态，不可修改{{ isApprovedEditable ? '，可点击上方「编辑申请」修改内容' : '' }}。</p>
           <button v-if="isApprovedEditable" class="button button--primary button--block" type="button" @click="mode = 'approvedEdit'; syncFormFromRecord()">编辑申请</button>
         </section>
       </template>
     </main>
+
+    <!-- 吸底提交栏（申请页签） -->
+    <div
+      v-if="pageTab === 'form' && selectedInternshipId && !readonlyMode && !initialLoading"
+      class="action-bar"
+    >
+      <div class="action-bar__status">
+        <ClipboardList :size="15" />
+        <span>{{ form.selfCompanyName ? form.selfCompanyName : '请填写实习单位 / 岗位 / 地址' }}</span>
+      </div>
+      <button class="button button--primary action-bar__main" type="button" :disabled="submitting" @click="submit">
+        <LoadingSpinner v-if="submitting" :size="16" />
+        <Send v-else :size="16" />
+        {{ submitLabel }}
+      </button>
+    </div>
 
     <MobileNav />
   </div>
@@ -199,6 +224,7 @@ const recordLoading = ref(false)
 const contacts = ref({ teacher: '—', counselor: '—' })
 
 const mode = ref('create') // create / resubmit / back / readonly / approvedEdit
+const pageTab = ref('form') // form / record
 const form = ref({ selfCompanyName: '', selfPostName: '', selfAddress: '', selfRemarks: '' })
 const existingFiles = ref([])
 const newFiles = ref([])
@@ -284,6 +310,10 @@ function normalizeList(res) {
   if (Array.isArray(data)) return data
   if (Array.isArray(data?.content)) return data.content
   return []
+}
+
+function hasRecordComputed() {
+  return !!record.value?.relationId
 }
 
 function syncFormFromRecord(source = record.value) {
@@ -385,6 +415,8 @@ function enterProject(internshipId) {
   hasOtherApprovedPost.value = state?.hasOtherApprovedPost || false
   existingFiles.value = []
   newFiles.value = []
+  // 已有记录（待审核/已通过等）默认落在「我的申请」，可提交时落在「申请」表单
+  pageTab.value = hasRecordComputed() ? 'record' : 'form' 
   const isAudit = Number(record.value?.isAudit)
   if (!record.value) {
     mode.value = 'create'
@@ -528,6 +560,7 @@ async function submit() {
       showToast('可等待老师审核后查看结果', 'info')
     } else {
       await loadPage()
+      pageTab.value = 'record'
     }
   } catch (error) {
     showToast(error.message || '提交失败，请重试', 'error')
@@ -647,6 +680,68 @@ onMounted(async () => {
 .file-input { display: none; }
 
 .button--block { width: 100%; margin-top: 18px; }
+
+.sub-tabs {
+  position: sticky;
+  top: 68px;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 10px rgba(15, 52, 106, 0.1);
+}
+.sub-tabs button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #66758a;
+  cursor: pointer;
+  font-size: 14px;
+}
+.sub-tabs button.active { background: var(--primary); color: #fff; font-weight: 650; }
+.sub-tabs__badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 12px;
+}
+.sub-tabs button:not(.active) .sub-tabs__badge { background: #eef2f7; color: #607087; }
+
+.action-bar {
+  position: fixed;
+  z-index: 35;
+  right: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  left: 0;
+  display: flex;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 16px rgba(15, 52, 106, 0.1);
+}
+.action-bar__status {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.action-bar__status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-bar__main { flex: 0 0 auto; min-width: 132px; white-space: nowrap; }
+
+/* 申请页签有吸底栏，预留空间 */
+.apply-page--with-bar { padding-bottom: calc(130px + env(safe-area-inset-bottom)); }
 
 @media (max-width: 560px) {
   .overview, .project-panel, .record-panel, .form-panel { padding: 18px 16px; }

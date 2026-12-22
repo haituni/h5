@@ -2,7 +2,7 @@
   <div class="page-shell">
     <AppHeader :student="student" />
 
-    <main class="page-content checkin-page">
+    <main class="page-content checkin-page" :class="{ 'checkin-page--with-bar': pageTab === 'sign' && currentPost && !initialLoading }">
       <section class="overview surface">
         <div>
           <p class="overview__eyebrow">{{ dateText }}</p>
@@ -15,13 +15,22 @@
         </div>
       </section>
 
+      <!-- 页内页签：打卡 / 记录 -->
+      <div v-if="!initialLoading" class="sub-tabs">
+        <button type="button" :class="{ active: pageTab === 'sign' }" @click="pageTab = 'sign'">打卡</button>
+        <button type="button" :class="{ active: pageTab === 'records' }" @click="pageTab = 'records'">
+          记录<span class="sub-tabs__badge">{{ todayRecords.length + historyRecords.length }}</span>
+        </button>
+      </div>
+
       <div v-if="initialLoading" class="loading-panel surface">
         <LoadingSpinner :size="28" />
         <span>正在加载实训信息</span>
       </div>
 
-      <div v-else class="dashboard-grid">
-        <div class="dashboard-main">
+      <template v-else>
+        <!-- 页签：打卡 -->
+        <div v-if="pageTab === 'sign'" class="dashboard-main">
           <section class="post-panel surface">
             <div class="section-heading">
               <div>
@@ -124,7 +133,7 @@
               />
             </div>
 
-            <div class="form-section">
+            <div class="form-section form-section--last">
               <label class="form-label">现场照片（建议上传）</label>
               <div class="photo-row">
                 <div class="photo-preview">
@@ -150,12 +159,6 @@
                 </div>
               </div>
             </div>
-
-            <button class="button button--primary button--block submit-button" type="button" :disabled="!canSubmit" @click="submit">
-              <LoadingSpinner v-if="submitting" />
-              <Send v-else :size="18" />
-              {{ submitting ? '正在提交' : `提交${signType === 1 ? '签到' : '签退'}` }}
-            </button>
           </section>
 
           <section v-else class="empty-panel surface">
@@ -165,42 +168,37 @@
           </section>
         </div>
 
-        <aside class="history-panel surface">
-          <div class="history-head">
-            <div>
-              <h2>今日记录</h2>
+        <!-- 页签：记录（今日 + 历史合并，按日期分组） -->
+        <section v-else class="records-panel surface">
+          <div class="list-head">
+            <h2>打卡记录</h2>
+            <span>{{ todayRecords.length + historyRecords.length }} 条</span>
+          </div>
+
+          <div class="date-group">
+            <p class="date-group__title">今天 · {{ dateTextShort }}</p>
+            <div v-if="todayRecords.length" class="history-list">
+              <article v-for="record in todayRecords" :key="record.id || record.relationId" class="history-item">
+                <div class="history-item__icon" :class="getRecordSignType(record) === 1 ? 'history-item__icon--in' : 'history-item__icon--out'">
+                  <LogIn v-if="getRecordSignType(record) === 1" :size="18" />
+                  <LogOut v-else :size="18" />
+                </div>
+                <div class="history-item__body">
+                  <strong>{{ getRecordSignType(record) === 1 ? '签到' : '签退' }}</strong>
+                  <time>{{ record.createTime || '—' }}</time>
+                </div>
+                <span class="audit-status" :class="`audit-status--${Number(record.isAudit)}`">
+                  {{ getAuditStatusText(record.isAudit) }}
+                </span>
+              </article>
             </div>
-            <span>{{ todayRecords.length }} 条</span>
+            <p v-else class="date-group__empty">今天还没有打卡记录</p>
           </div>
 
-          <div v-if="todayRecords.length" class="history-list">
-            <article v-for="record in todayRecords" :key="record.id || record.relationId" class="history-item">
-              <div class="history-item__icon" :class="getRecordSignType(record) === 1 ? 'history-item__icon--in' : 'history-item__icon--out'">
-                <LogIn v-if="getRecordSignType(record) === 1" :size="18" />
-                <LogOut v-else :size="18" />
-              </div>
-              <div class="history-item__body">
-                <strong>{{ getRecordSignType(record) === 1 ? '签到' : '签退' }}</strong>
-                <time>{{ record.createTime || '—' }}</time>
-              </div>
-              <span class="audit-status" :class="`audit-status--${Number(record.isAudit)}`">
-                {{ getAuditStatusText(record.isAudit) }}
-              </span>
-            </article>
-          </div>
-
-          <div v-else class="history-empty">
-            <History :size="30" />
-            <p>今天还没有打卡记录</p>
-          </div>
-
-          <template v-if="historyRecords.length">
-            <div class="history-head history-head--sub">
-              <div><h2>历史记录</h2></div>
-              <span>{{ historyRecords.length }} 条</span>
-            </div>
-            <div class="history-list history-list--history">
-              <article v-for="record in historyRecords.slice(0, 20)" :key="`h_${record.id || record.relationId}`" class="history-item">
+          <div v-if="historyRecords.length" class="date-group">
+            <p class="date-group__title">更早</p>
+            <div class="history-list">
+              <article v-for="record in historyRecords" :key="`h_${record.id || record.relationId}`" class="history-item">
                 <div class="history-item__icon" :class="getRecordSignType(record) === 1 ? 'history-item__icon--in' : 'history-item__icon--out'">
                   <LogIn v-if="getRecordSignType(record) === 1" :size="18" />
                   <LogOut v-else :size="18" />
@@ -214,10 +212,23 @@
                 </span>
               </article>
             </div>
-          </template>
-        </aside>
-      </div>
+          </div>
+        </section>
+      </template>
     </main>
+
+    <!-- 吸底操作栏：提交按钮随时可点 -->
+    <div v-if="pageTab === 'sign' && currentPost && !initialLoading" class="action-bar">
+      <div class="action-bar__status" :class="{ 'action-bar__status--ready': address }">
+        <MapPin :size="15" />
+        <span>{{ addressShort }}</span>
+      </div>
+      <button class="button button--primary action-bar__main" type="button" :disabled="!canSubmit || submitting" @click="submit">
+        <LoadingSpinner v-if="submitting" :size="16" />
+        <Send v-else :size="16" />
+        {{ submitting ? '正在提交' : `提交${signType === 1 ? '签到' : '签退'}` }}
+      </button>
+    </div>
 
     <MobileNav />
   </div>
@@ -319,6 +330,12 @@ const addressDisplay = computed(() => {
   if (geoText.value) return geoText.value
   return parseSignCoordinates(address.value) ? '已获取定位' : address.value
 })
+// 吸底操作栏上的定位状态摘要
+const addressShort = computed(() => {
+  if (!address.value) return '未定位'
+  if (geoText.value) return geoText.value
+  return '已定位'
+})
 const mapUrl = computed(() => buildSignMapUrl(address.value))
 // 内嵌小地图：走后端代理的高德静态地图；加载失败（如未配置 key）自动隐藏
 const miniMapVisible = ref(true)
@@ -327,6 +344,8 @@ const mapImgUrl = computed(() => {
   if (!coord) return ''
   return `${API_BASE_URL}/main-sign/static-map?lat=${coord.lat}&lng=${coord.lng}`
 })
+const pageTab = ref('sign')
+const dateTextShort = computed(() => `${dateText.value}`.replace(/^(\d+)年(\d+)月(\d+)日$/, '$1-$2-$3'))
 watch(address, () => {
   miniMapVisible.value = true
   if (!address.value) geoText.value = ''
@@ -645,6 +664,78 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .checkin-page { position: relative; }
+/* 打卡页签有吸底操作栏，预留空间避免内容被遮挡 */
+.checkin-page--with-bar { padding-bottom: calc(130px + env(safe-area-inset-bottom)); }
+
+.sub-tabs {
+  position: sticky;
+  top: 68px;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 10px rgba(15, 52, 106, 0.1);
+}
+.sub-tabs button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #66758a;
+  cursor: pointer;
+  font-size: 14px;
+}
+.sub-tabs button.active { background: var(--primary); color: #fff; font-weight: 650; }
+.sub-tabs__badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 12px;
+}
+.sub-tabs button:not(.active) .sub-tabs__badge { background: #eef2f7; color: #607087; }
+
+.action-bar {
+  position: fixed;
+  z-index: 35;
+  right: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  left: 0;
+  display: flex;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 16px rgba(15, 52, 106, 0.1);
+}
+.action-bar__status {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.action-bar__status--ready { color: #12805c; }
+.action-bar__status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-bar__main { flex: 0 0 auto; min-width: 132px; }
+.action-bar__main:disabled { opacity: 0.5; }
+
+.records-panel { padding: 20px; }
+.list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.list-head h2 { font-size: 16px; }
+.list-head span { padding: 3px 9px; border-radius: 5px; background: #eef3f9; color: #607087; font-size: 12px; }
+
+.date-group { margin-top: 14px; }
+.date-group__title { margin-bottom: 6px; color: var(--primary); font-size: 13px; font-weight: 650; }
+.date-group__empty { color: var(--muted); font-size: 13px; }
 
 .overview {
   display: flex;
@@ -707,17 +798,8 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
-.dashboard-grid {
-  display: grid;
-  margin-top: 18px;
-  align-items: start;
-  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 0.85fr);
-  gap: 18px;
-}
-
-.dashboard-main { min-width: 0; }
-.post-panel, .checkin-form, .history-panel, .empty-panel { padding: 24px; }
-.checkin-form, .empty-panel { margin-top: 18px; }
+.post-panel, .checkin-form, .empty-panel { padding: 24px; }
+.checkin-form, .empty-panel { margin-top: 16px; }
 
 .section-heading > div,
 .history-head {
@@ -817,6 +899,8 @@ onBeforeUnmount(() => {
   padding: 22px 0;
   border-bottom: 1px solid var(--line);
 }
+
+.form-section--last { border-bottom: 0; }
 
 .form-label-row {
   display: flex;
@@ -951,7 +1035,6 @@ onBeforeUnmount(() => {
 .photo-action p { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .photo-buttons { display: flex; margin-top: 14px; flex-wrap: wrap; gap: 9px; }
 .file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
-.submit-button { height: 48px; margin-top: 22px; }
 
 .empty-panel {
   display: flex;
@@ -975,7 +1058,6 @@ onBeforeUnmount(() => {
 
 .empty-panel p { margin-top: 8px; color: var(--muted); font-size: 13px; }
 
-.history-panel { position: sticky; top: 86px; }
 .history-head { justify-content: space-between; }
 .history-head > span { padding: 5px 9px; border-radius: 5px; background: #eef3f9; color: #607087; font-size: 12px; }
 .history-list { margin-top: 18px; }
@@ -1023,8 +1105,6 @@ onBeforeUnmount(() => {
 .audit-status--2, .audit-status--3 { color: var(--danger); }
 .audit-status--0 { color: var(--warning); }
 
-.history-head--sub { margin-top: 16px; }
-.history-list--history :deep(time), .history-list--history time { white-space: normal; }
 
 .history-empty {
   display: flex;
@@ -1049,15 +1129,13 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-  .dashboard-grid { grid-template-columns: 1fr; }
-  .history-panel { position: static; }
 }
 
 @media (max-width: 560px) {
   .overview { min-height: 0; padding: 22px 20px; align-items: flex-start; flex-direction: column; }
   .overview h1 { font-size: 23px; }
   .overview__status { width: 100%; min-width: 0; margin-top: 18px; padding: 12px 14px; }
-  .post-panel, .checkin-form, .history-panel, .empty-panel { padding: 19px 16px; }
+  .post-panel, .checkin-form, .empty-panel { padding: 19px 16px; }
   .photo-row { align-items: flex-start; }
   .photo-preview, .photo-placeholder, .photo-preview img { width: 108px; height: 108px; }
   .photo-preview { flex-basis: 108px; }
