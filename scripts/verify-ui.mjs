@@ -74,19 +74,50 @@ async function createContext(viewport, options = {}) {
     } else if (options.teacher && apiPath.includes('ViewRelCounselorClass')) {
       data = [{ id: 5, classId: 11, className: '软件工程1班', counselorId: 2001 }]
     } else if (options.teacher && apiPath.includes('attendance-stats')) {
+      const body = request.postDataJSON()?.node || {}
+      const sk = body.searchKey || {}
       const today = new Date()
       const pad = (n) => String(n).padStart(2, '0')
       const statDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
-      const base = { classId: 11, className: '软件工程1班', internshipId: 401, internshipName: '岗位实习A', statDate, schoolTeacherName: '刘老师' }
-      data = {
-        content: [
-          { ...base, stuInternshipId: 301, studentId: 1001, studentName: '张三', studentAccount: '20240001', internshipPostId: 501, internshipPostName: '跨境电商运营', companyName: '某跨境电商有限公司', signInTime: `${statDate} 08:01:00`, signOutTime: null, signedIn: 1, signedOut: 0, signStatus: 'FULL', signCount: 1, signOutRequired: false },
-          { ...base, stuInternshipId: 302, studentId: 1002, studentName: '李四', studentAccount: '20240002', internshipPostId: 502, internshipPostName: '数据标注', companyName: null, signInTime: `${statDate} 08:05:00`, signOutTime: `${statDate} 17:30:00`, signedIn: 1, signedOut: 1, signStatus: 'FULL', signCount: 2, signOutRequired: true }
-        ],
-        totalElements: 2,
-        page: { totalElements: 2, totalPages: 1, number: 0, size: 500 },
-        summary: { total: 3, full: 2, partial: 0, none: 1 }
+      const base = { classId: 11, className: '软件工程1班', internshipId: 401, internshipName: '岗位实习A', statDate, schoolTeacherName: '刘老师', internshipPostId: 501 }
+      const allRows = [
+        { ...base, stuInternshipId: 301, studentId: 1001, studentName: '张三', studentAccount: '20240001', internshipPostName: '跨境电商运营', companyName: '某跨境电商有限公司', signInTime: `${statDate} 08:01:00`, signOutTime: null, signedIn: 1, signedOut: 0, signStatus: 'FULL', signCount: 1, signOutRequired: false },
+        { ...base, stuInternshipId: 302, studentId: 1002, studentName: '李四', studentAccount: '20240002', internshipPostName: '数据标注', companyName: null, signInTime: `${statDate} 08:05:00`, signOutTime: `${statDate} 17:30:00`, signedIn: 1, signedOut: 1, signStatus: 'FULL', signCount: 2, signOutRequired: true },
+        { ...base, stuInternshipId: 303, studentId: 1003, studentName: '王五', studentAccount: '20240003', internshipPostName: '跨境电商运营', companyName: '某跨境电商有限公司', signInTime: null, signOutTime: null, signedIn: 0, signedOut: 0, signStatus: 'NONE', signCount: 0, signOutRequired: true }
+      ]
+      let rows = allRows
+      const statuses = String(sk.signStatus || '').split(',').filter(Boolean).map((s) => s.toUpperCase())
+      if (statuses.length) rows = rows.filter((r) => statuses.includes(r.signStatus.toUpperCase()))
+      if (sk.studentAccount) rows = rows.filter((r) => r.studentAccount.includes(String(sk.studentAccount).trim()))
+      if (sk.studentName) rows = rows.filter((r) => r.studentName.includes(String(sk.studentName).trim()))
+      const summary = {
+        total: rows.length,
+        full: rows.filter((r) => r.signStatus === 'FULL').length,
+        partial: rows.filter((r) => r.signStatus === 'PARTIAL').length,
+        none: rows.filter((r) => r.signStatus === 'NONE').length
       }
+      const pageNo = Math.max(1, Number(body.pageInfo?.page) || 1)
+      const pageSize = Math.max(1, Number(body.pageInfo?.size) || 20)
+      data = {
+        content: rows.slice((pageNo - 1) * pageSize, pageNo * pageSize),
+        totalElements: rows.length,
+        page: { totalElements: rows.length, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), number: pageNo - 1, size: pageSize },
+        summary
+      }
+    } else if (options.teacher && apiPath.includes('attendance-details')) {
+      const sk = request.postDataJSON()?.node?.searchKey || {}
+      const today = new Date()
+      const pad = (n) => String(n).padStart(2, '0')
+      const statDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
+      const byStu = {
+        301: [{ id: 1, signType: 1, address: '上海市黄浦区南京东路街道延安高架路凯迪拉克·上海音乐厅', imgId: 701, createTime: `${statDate} 08:01:00` }],
+        302: [
+          { id: 2, signType: 1, address: '校内实训楼 302', imgId: null, createTime: `${statDate} 08:05:00` },
+          { id: 3, signType: 2, address: '校内实训楼 302', imgId: null, createTime: `${statDate} 17:30:00` }
+        ]
+      }
+      const detailRows = byStu[Number(sk.stuInternshipId)] || []
+      data = { content: detailRows, totalElements: detailRows.length, page: { totalElements: detailRows.length, totalPages: 1, number: 0, size: 100 } }
     } else if (options.teacher && apiPath.includes('remind-targets')) {
       data = {
         content: [
@@ -142,7 +173,15 @@ async function createContext(viewport, options = {}) {
         data = [{ startTime: start, endTime: end, verifyFirstRoleId: 11, verifyFirstRoleName: '指导教师' }]
       }
     } else if (apiPath.includes('ViewVerifyMainSignMerge')) {
-      data = submitted ? [{ id: 501, relationId: 501, stuInternshipId: 301, signType: 1, isAudit: 0, createTime: new Date().toISOString() }] : []
+      // 历史记录（昨日签退）+ 当天提交的记录
+      const yesterday = {
+        id: 502, relationId: 502, stuInternshipId: 301, signType: 2, isAudit: 1,
+        createTime: new Date(Date.now() - 86400000).toISOString()
+      }
+      const todayRec = submitted
+        ? [{ id: 501, relationId: 501, stuInternshipId: 301, signType: 1, isAudit: 0, createTime: new Date().toISOString() }]
+        : []
+      data = [yesterday, ...todayRec]
     } else if (apiPath === '/common/minio/upload') {
       uploadCount += 1
       data = 701
@@ -230,6 +269,10 @@ try {
   assert.equal(desktop.uploadCount(), 0, '未选照片时不应发起上传')
   await page.getByRole('button', { name: '提交签退' }).waitFor()
   assert.equal(await page.getByRole('button', { name: '签退', exact: true }).isEnabled(), true, '校内实习签到后签退应可用')
+  // 历史记录：昨日签退应出现在「历史记录」区
+  await page.getByText('历史记录').waitFor()
+  await page.getByText('签退', { exact: true }).first().waitFor()
+  assert.equal(await page.getByText('历史记录').count(), 1, '应有历史记录区块')
   await page.screenshot({ path: `${screenshotDir}desktop-checkin.png`, fullPage: true })
 
   await page.getByRole('link', { name: '个人信息' }).click()
@@ -281,6 +324,7 @@ try {
   await aPage.getByRole('button', { name: '登录', exact: true }).click()
   await aPage.waitForURL('**/#/checkin')
   // 底部导航点「申请」进入自主实习申请页
+  // 底部导航点「申请」进入自主实习申请页
   await aPage.getByRole('link', { name: '申请' }).click()
   await aPage.waitForURL('**/#/apply')
   await aPage.getByText('软件工程实训').waitFor()
@@ -317,8 +361,37 @@ try {
   // 身份卡与汇总
   await tPage.getByText('辅导员', { exact: true }).first().waitFor()
   await tPage.getByText('已签到（无需签退）').waitFor()
-  await tPage.getByText('未打卡', { exact: true }).waitFor()
+  await tPage.locator('.status-tag--bad').first().waitFor()
   await tPage.screenshot({ path: `${screenshotDir}mobile-teacher.png`, fullPage: true })
+  // 出勤状态页签：未打卡 → 只有王五；已打卡 → 张三李四；全部 → 三人
+  await tPage.getByRole('button', { name: '未打卡', exact: true }).click()
+  await tPage.getByText('王五').waitFor()
+  await tPage.waitForTimeout(400)
+  assert.equal(await tPage.getByText('张三').count(), 0, '未打卡页签不应显示张三')
+  await tPage.getByRole('button', { name: '已打卡', exact: true }).click()
+  await tPage.getByText('张三').waitFor()
+  await tPage.waitForTimeout(400)
+  assert.equal(await tPage.getByText('王五').count(), 0, '已打卡页签不应显示王五')
+  await tPage.getByRole('button', { name: '全部', exact: true }).click()
+  await tPage.getByText('王五').waitFor()
+  // 学号/工号筛选
+  await tPage.getByPlaceholder('输入学号/工号').fill('20240002')
+  await tPage.getByRole('button', { name: '刷新' }).click()
+  await tPage.getByText('李四').waitFor()
+  await tPage.waitForTimeout(400)
+  assert.equal(await tPage.getByText('张三').count(), 0, '学号筛选后不应显示张三')
+  await tPage.getByPlaceholder('输入学号/工号').fill('')
+  await tPage.getByRole('button', { name: '刷新' }).click()
+  await tPage.getByText('王五').waitFor()
+  // 打卡明细弹窗：地址 / 照片 / 时间
+  const tRow = tPage.locator('.student-item', { hasText: '张三' }).first()
+  await tRow.click()
+  await tPage.getByRole('heading', { name: '当日打卡明细' }).waitFor()
+  await tPage.getByText('上海市黄浦区南京东路街道延安高架路凯迪拉克·上海音乐厅').waitFor()
+  await tPage.getByRole('link', { name: '查看照片' }).waitFor()
+  await tPage.screenshot({ path: `${screenshotDir}mobile-teacher-detail.png` })
+  await tPage.getByRole('button', { name: '关闭' }).click()
+  await tPage.waitForTimeout(300)
   // 未打卡名单（电话）
   await tPage.getByRole('button', { name: '提醒未打卡' }).click()
   await tPage.getByText('未打卡学生名单').waitFor()

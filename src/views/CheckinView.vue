@@ -193,6 +193,28 @@
             <History :size="30" />
             <p>今天还没有打卡记录</p>
           </div>
+
+          <template v-if="historyRecords.length">
+            <div class="history-head history-head--sub">
+              <div><h2>历史记录</h2></div>
+              <span>{{ historyRecords.length }} 条</span>
+            </div>
+            <div class="history-list history-list--history">
+              <article v-for="record in historyRecords.slice(0, 20)" :key="`h_${record.id || record.relationId}`" class="history-item">
+                <div class="history-item__icon" :class="getRecordSignType(record) === 1 ? 'history-item__icon--in' : 'history-item__icon--out'">
+                  <LogIn v-if="getRecordSignType(record) === 1" :size="18" />
+                  <LogOut v-else :size="18" />
+                </div>
+                <div class="history-item__body">
+                  <strong>{{ getRecordSignType(record) === 1 ? '签到' : '签退' }}</strong>
+                  <time>{{ formatHistoryDate(record.createTime) }}</time>
+                </div>
+                <span class="audit-status" :class="`audit-status--${Number(record.isAudit)}`">
+                  {{ getAuditStatusText(record.isAudit) }}
+                </span>
+              </article>
+            </div>
+          </template>
         </aside>
       </div>
     </main>
@@ -278,6 +300,15 @@ const signInOnly = computed(() => currentPost.value?.intTypeName === '校外实�
 const todayRecords = computed(() => records.value.filter(record => (
   recordBelongsToPost(record, currentPost.value) && recordDateIsToday(record)
 )))
+// 历史记录：同岗位下非当天的打卡记录（最新的在前）
+const historyRecords = computed(() => records.value.filter(record => (
+  recordBelongsToPost(record, currentPost.value) && !recordDateIsToday(record)
+)).sort((a, b) => String(b.createTime ?? '').localeCompare(String(a.createTime ?? ''))))
+
+function formatHistoryDate(value) {
+  const text = String(value ?? '')
+  return text.length >= 16 ? text.replace('T', ' ').slice(0, 16) : text
+}
 const hasSignedIn = computed(() => todayRecords.value.some(record => getRecordSignType(record) === 1 && !isReturnedRecord(record)))
 // 定位结果是「纬度, 经度」时，界面上不展示裸坐标，只提示已定位并提供地图链接；文字地址原样展示
 const addressDisplay = computed(() => {
@@ -973,6 +1004,9 @@ onBeforeUnmount(() => {
 .audit-status--1 { color: var(--success); }
 .audit-status--2, .audit-status--3 { color: var(--danger); }
 .audit-status--0 { color: var(--warning); }
+
+.history-head--sub { margin-top: 16px; }
+.history-list--history :deep(time), .history-list--history time { white-space: normal; }
 
 .history-empty {
   display: flex;

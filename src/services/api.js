@@ -234,12 +234,23 @@ export function submitSignAudit(signId, internshipId, autoPass = false) {
 // ---------- 辅导员 / 指导老师：学生打卡查看与提醒 ----------
 // 后端按登录用户 + viewRole 强制裁剪范围；不传 viewRole 时后端自动判别（先辅导员后导师）。
 
-/** 学生打卡出勤统计（含 NONE 应打未打补齐）。raw 保留 summary/page 信封。 */
+/** 学生打卡出勤统计（含 NONE 应打未打补齐）。raw 保留 summary/page 信封。searchKey.page/size 控制分页。 */
 export function getSignAttendanceStats(searchKey) {
+  const { page, size, ...filters } = searchKey || {}
   return request({
     url: '/main-sign/attendance-stats',
     method: 'POST',
-    data: { node: { searchKey, pageInfo: { page: 1, size: 500 } } },
+    data: { node: { searchKey: filters, pageInfo: { page: page || 1, size: size || 500 } } },
+    raw: true
+  })
+}
+
+/** 打卡明细（ViewMainSign）：当日每条打卡的类型/地址/照片/时间。 */
+export function getSignAttendanceDetails(searchKey) {
+  return request({
+    url: '/main-sign/attendance-details',
+    method: 'POST',
+    data: { node: { searchKey, pageInfo: { page: 1, size: 100 } } },
     raw: true
   })
 }

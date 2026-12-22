@@ -52,6 +52,10 @@
               <span class="filter-label">学生姓名</span>
               <input v-model="studentName" class="select" type="text" placeholder="可留空" @keyup.enter="load" />
             </label>
+            <label class="filter-item">
+              <span class="filter-label">学号/工号</span>
+              <input v-model="studentAccount" class="select" type="text" placeholder="输入学号/工号" @keyup.enter="load" />
+            </label>
           </div>
           <div class="filter-actions">
             <button class="button button--secondary" type="button" :disabled="listLoading" @click="load">
@@ -80,17 +84,31 @@
           <div class="summary-item summary-item--bad"><strong>{{ summary.none }}</strong><span>未打卡</span></div>
         </section>
 
+        <section v-if="canQuery" class="tabs surface">
+          <div class="status-tabs">
+            <button type="button" :class="{ active: statusTab === 'ALL' }" @click="switchTab('ALL')">全部</button>
+            <button type="button" :class="{ active: statusTab === 'SIGNED' }" @click="switchTab('SIGNED')">已打卡</button>
+            <button type="button" :class="{ active: statusTab === 'NONE' }" @click="switchTab('NONE')">未打卡</button>
+          </div>
+        </section>
+
         <section v-if="canQuery" class="list surface">
           <div class="list-head">
             <h2>学生打卡明细</h2>
-            <span>{{ rows.length }} 条</span>
+            <span>{{ total }} 条</span>
           </div>
           <div v-if="rows.length" class="student-list">
-            <article v-for="row in rows" :key="`${row.studentId}-${row.stuInternshipId}`" class="student-item">
+            <article
+              v-for="row in rows"
+              :key="`${row.studentId}-${row.stuInternshipId}`"
+              class="student-item student-item--link"
+              @click="openDetail(row)"
+            >
               <div class="student-item__main">
                 <strong>{{ row.studentName }}</strong>
                 <span class="student-item__account">{{ row.studentAccount }}</span>
                 <span class="status-tag" :class="`status-tag--${statusClass(row.signStatus)}`">{{ statusText(row) }}</span>
+                <ChevronRight :size="16" class="student-item__chevron" />
               </div>
               <p class="student-item__meta">{{ row.className }} · {{ row.internshipName }} · <template v-if="row.companyName">{{ row.companyName }} · </template>{{ row.internshipPostName }}</p>
               <p class="student-item__time">
@@ -103,6 +121,12 @@
             <ClipboardList :size="28" />
             <p>当前筛选下没有学生打卡数据</p>
           </div>
+          <div v-if="total > size" class="pager">
+            <button class="button button--secondary button--small" type="button" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
+            <span>第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
+            <button class="button button--secondary button--small" type="button" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
+          </div>
+          <p class="list-tip">点击学生卡片可查看当日打卡明细（地址 / 照片）</p>
         </section>
       </template>
     </main>
@@ -150,6 +174,51 @@
       </div>
     </div>
 
+    <!-- 当日打卡明细弹窗 -->
+    <div v-if="detailVisible" class="dialog-backdrop" @click.self="detailVisible = false">
+      <div class="dialog surface dialog--wide">
+        <h2>当日打卡明细</h2>
+        <div class="detail-info">
+          <div class="detail-info__row"><span>学生</span><b>{{ detailRow?.studentName }}</b></div>
+          <div class="detail-info__row"><span>学号</span><b>{{ detailRow?.studentAccount }}</b></div>
+          <div class="detail-info__row"><span>班级</span><b>{{ detailRow?.className }}</b></div>
+          <div class="detail-info__row"><span>项目 / 单位</span><b>{{ detailRow?.internshipName }}<template v-if="detailRow?.companyName"> · {{ detailRow.companyName }}</template></b></div>
+          <div class="detail-info__row"><span>出勤状态</span><b>{{ statusText(detailRow) }}</b></div>
+        </div>
+        <div v-if="detailLoading" class="loading-panel loading-panel--short">
+          <LoadingSpinner :size="22" />
+          <span>正在加载打卡记录</span>
+        </div>
+        <template v-else>
+          <div v-if="detailRecords.length" class="detail-list">
+            <div v-for="rec in detailRecords" :key="rec.id" class="detail-item">
+              <span class="detail-type" :class="Number(rec.signType) === 1 ? 'detail-type--in' : 'detail-type--out'">
+                {{ Number(rec.signType) === 1 ? '签到' : '签退' }}
+              </span>
+              <div class="detail-item__body">
+                <span class="detail-item__addr">{{ rec.address || '—' }}</span>
+                <span class="detail-item__time">{{ rec.createTime }}</span>
+              </div>
+              <a
+                v-if="rec.imgId"
+                class="detail-item__photo"
+                :href="`${apiBaseUrl}/common/minio/file/${rec.imgId}`"
+                target="_blank"
+                rel="noopener noreferrer"
+              >查看照片</a>
+              <span v-else class="detail-item__nophoto">无照片</span>
+            </div>
+          </div>
+          <div v-else class="list-empty">
+            <p>当日没有已通过的打卡记录</p>
+          </div>
+        </template>
+        <div class="dialog__actions">
+          <button class="button button--secondary" type="button" @click="detailVisible = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <MobileNav />
   </div>
 </template>
@@ -158,6 +227,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   Bell,
+  ChevronRight,
   ClipboardList,
   RefreshCw,
   Send
@@ -166,7 +236,9 @@ import AppHeader from '@/components/AppHeader.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MobileNav from '@/components/MobileNav.vue'
 import {
+  API_BASE_URL,
   getCounselorClasses,
+  getSignAttendanceDetails,
   getSignAttendanceStats,
   getSignRemindTargets,
   getTeacherProjects,
@@ -181,6 +253,11 @@ const student = ref(getStoredStudent() || {})
 const todayStr = new Date().toLocaleDateString('sv-SE') // yyyy-MM-dd（本地时区）
 const statDate = ref(todayStr)
 const studentName = ref('')
+const studentAccount = ref('')
+const statusTab = ref('ALL') // ALL / SIGNED / NONE
+const page = ref(1)
+const size = 20
+const total = ref(0)
 const viewRole = ref('')
 const classId = ref('')
 const internshipId = ref('')
@@ -195,6 +272,11 @@ const classOptions = ref([])
 const projectOptions = ref([])
 const rows = ref([])
 const summary = ref({ total: 0, full: 0, partial: 0, none: 0 })
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size)))
+const detailVisible = ref(false)
+const detailRow = ref(null)
+const detailRecords = ref([])
+const detailLoading = ref(false)
 const targets = ref([])
 const targetsMissingPhone = ref(0)
 
@@ -238,7 +320,62 @@ function buildSearchKey() {
     searchKey.internshipId = internshipId.value
   }
   if (studentName.value.trim()) searchKey.studentName = studentName.value.trim()
+  if (studentAccount.value.trim()) searchKey.studentAccount = studentAccount.value.trim()
+  if (statusTab.value === 'SIGNED') searchKey.signStatus = 'FULL,PARTIAL'
+  else if (statusTab.value === 'NONE') searchKey.signStatus = 'NONE'
   return searchKey
+}
+
+async function load() {
+  if (!canQuery.value) return
+  listLoading.value = true
+  try {
+    const data = await getSignAttendanceStats({ ...buildSearchKey(), page: page.value, size })
+    rows.value = Array.isArray(data?.data?.content) ? data.data.content : []
+    total.value = Number(data?.data?.page?.totalElements ?? rows.value.length) || 0
+    summary.value = data?.data?.summary || { total: rows.value.length, full: 0, partial: 0, none: 0 }
+    if (page.value > totalPages.value && total.value > 0) {
+      page.value = totalPages.value
+      await load()
+    }
+  } catch (error) {
+    showToast(error.message || '获取打卡统计失败', 'error')
+  } finally {
+    listLoading.value = false
+  }
+}
+
+function switchTab(tab) {
+  if (statusTab.value === tab) return
+  statusTab.value = tab
+  page.value = 1
+  load()
+}
+
+function goPage(target) {
+  if (target < 1 || target > totalPages.value || target === page.value) return
+  page.value = target
+  load()
+}
+
+async function openDetail(row) {
+  detailRow.value = row
+  detailVisible.value = true
+  detailLoading.value = true
+  detailRecords.value = []
+  try {
+    const searchKey = {
+      ...buildSearchKey(),
+      studentId: row.studentId,
+      stuInternshipId: row.stuInternshipId,
+    }
+    const data = await getSignAttendanceDetails(searchKey)
+    detailRecords.value = Array.isArray(data?.data?.content) ? data.data.content : []
+  } catch (error) {
+    showToast(error.message || '获取打卡明细失败', 'error')
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 async function loadCounselorClasses() {
@@ -259,20 +396,6 @@ async function loadProjects() {
     if (projectOptions.value.length === 1) internshipId.value = projectOptions.value[0].internshipId
   } catch {
     projectOptions.value = []
-  }
-}
-
-async function load() {
-  if (!canQuery.value) return
-  listLoading.value = true
-  try {
-    const data = await getSignAttendanceStats(buildSearchKey())
-    rows.value = Array.isArray(data?.data?.content) ? data.data.content : []
-    summary.value = data?.data?.summary || { total: rows.value.length, full: 0, partial: 0, none: 0 }
-  } catch (error) {
-    showToast(error.message || '获取打卡统计失败', 'error')
-  } finally {
-    listLoading.value = false
   }
 }
 
@@ -437,6 +560,62 @@ onMounted(async () => {
 .list-head { display: flex; align-items: center; justify-content: space-between; }
 .list-head h2 { font-size: 17px; }
 .list-head span { padding: 4px 9px; border-radius: 5px; background: #eef3f9; color: #607087; font-size: 12px; }
+
+.tabs { padding: 14px 22px; margin-top: 16px; }
+.status-tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 4px; border-radius: 7px; background: #eef2f7; }
+.status-tabs button {
+  min-height: 38px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #66758a;
+  cursor: pointer;
+  font-size: 14px;
+}
+.status-tabs button.active { background: #fff; box-shadow: 0 2px 8px rgba(39, 57, 82, 0.1); color: var(--primary); font-weight: 650; }
+
+.student-item--link { cursor: pointer; }
+.student-item__chevron { margin-left: auto; color: #a9b2c0; }
+
+.pager {
+  display: flex;
+  margin-top: 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: #607087;
+  font-size: 13px;
+}
+.pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.list-tip { margin-top: 12px; color: var(--muted); font-size: 12px; }
+
+.detail-info { display: grid; gap: 8px; margin-top: 10px; }
+.detail-info__row { display: grid; grid-template-columns: 90px 1fr; gap: 10px; font-size: 13px; color: var(--muted); }
+.detail-info__row b { color: #38465a; font-weight: 500; }
+
+.detail-list { margin-top: 12px; }
+.detail-item {
+  display: flex;
+  padding: 12px 0;
+  align-items: flex-start;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+.detail-type {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.detail-type--in { background: #eaf7f2; color: #12805c; }
+.detail-type--out { background: #fff4e7; color: #ad5a06; }
+.detail-item__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.detail-item__addr { font-size: 13px; color: #38465a; word-break: break-word; }
+.detail-item__time { color: var(--muted); font-size: 12px; }
+.detail-item__photo { flex: 0 0 auto; color: var(--primary); font-size: 13px; font-weight: 650; }
+.detail-item__nophoto { flex: 0 0 auto; color: #98a3b2; font-size: 12px; }
 
 .student-list { margin-top: 14px; }
 .student-item { padding: 14px 0; border-top: 1px solid var(--line); }
