@@ -3,6 +3,11 @@ import LoginView from '@/views/LoginView.vue'
 import CheckinView from '@/views/CheckinView.vue'
 import ProfileView from '@/views/ProfileView.vue'
 import TeacherSignView from '@/views/TeacherSignView.vue'
+import TeacherAuditView from '@/views/TeacherAuditView.vue'
+import LeaveView from '@/views/LeaveView.vue'
+import DiaryView from '@/views/DiaryView.vue'
+import NoticeInboxView from '@/views/NoticeInboxView.vue'
+import NoticePublishView from '@/views/NoticePublishView.vue'
 import ApplyInternshipView from '@/views/ApplyInternshipView.vue'
 import {
   clearManualLogout,
@@ -11,7 +16,7 @@ import {
   redirectToCasLogin,
   setPendingCasError
 } from '@/services/casAuth'
-import { clearLoginState, getStoredStudent } from '@/services/storage'
+import { clearLoginState, getStoredStudent, isTeacherUser } from '@/services/storage'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -20,7 +25,12 @@ const router = createRouter({
     { path: '/login', name: 'login', component: LoginView, meta: { guestOnly: true } },
     { path: '/checkin', name: 'checkin', component: CheckinView, meta: { requiresAuth: true } },
     { path: '/apply', name: 'apply', component: ApplyInternshipView, meta: { requiresAuth: true } },
+    { path: '/leave', name: 'leave', component: LeaveView, meta: { requiresAuth: true } },
+    { path: '/diary', name: 'diary', component: DiaryView, meta: { requiresAuth: true } },
     { path: '/teacher', name: 'teacher', component: TeacherSignView, meta: { requiresAuth: true } },
+    { path: '/audit', name: 'audit', component: TeacherAuditView, meta: { requiresAuth: true } },
+    { path: '/notice', name: 'notice', component: NoticePublishView, meta: { requiresAuth: true } },
+    { path: '/inbox', name: 'inbox', component: NoticeInboxView, meta: { requiresAuth: true } },
     { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ],
@@ -29,12 +39,15 @@ const router = createRouter({
 
 let sessionVerified = false
 
-/** 按登录身份分流：辅导员/指导老师进查看页，学生进打卡/申请页。 */
+/** 按登录身份分流：辅导员/指导老师进查看/审核/发通知页，学生进打卡/申请/请假/日志/收件箱页。 */
 function roleRedirect(session, to) {
-  const student = session?.student
-  const isTeacher = Boolean(student?.id && student?.jobCode && student.jobCode !== 'student')
-  if (isTeacher && (to.name === 'checkin' || to.name === 'apply')) return { name: 'teacher', replace: true }
-  if (!isTeacher && to.name === 'teacher') return { name: 'checkin', replace: true }
+  // 会话已验证后的导航不再 probe，session 为空，需回退本地缓存判定
+  const student = session?.student ?? getStoredStudent()
+  if (!isTeacherUser(student)) {
+    if (to.name === 'teacher' || to.name === 'audit' || to.name === 'notice') return { name: 'checkin', replace: true }
+    return null
+  }
+  if (to.name === 'checkin' || to.name === 'apply' || to.name === 'leave' || to.name === 'diary' || to.name === 'inbox') return { name: 'teacher', replace: true }
   return null
 }
 
@@ -101,8 +114,7 @@ router.beforeEach(async to => {
 })
 
 function isTeacher(session) {
-  const student = session?.student
-  return Boolean(student?.id && student?.jobCode && student.jobCode !== 'student')
+  return isTeacherUser(session?.student ?? getStoredStudent())
 }
 
 export default router

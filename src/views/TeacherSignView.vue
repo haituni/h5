@@ -30,6 +30,20 @@
 
         <!-- 页签：统计 -->
         <template v-if="pageTab === 'stats'">
+          <!-- 身份未识别：既无辖班级绑定，也非校内老师；明确提示而不是停在「识别中」 -->
+          <section v-if="!viewRole" class="empty-state surface">
+            <UserSearch :size="30" />
+            <template v-if="isCounselorJob">
+              <h2>当前账号暂无关联班级</h2>
+              <p>身份类别为辅导员，但尚未绑定班级。请先在「辅导员班级对应」中为该账号配置所辖班级。</p>
+            </template>
+            <template v-else>
+              <h2>未识别为辅导员或指导老师</h2>
+              <p>请确认该账号已在「辅导员班级对应」中绑定班级，或身份类别为校内老师且有指导的实习项目。</p>
+            </template>
+          </section>
+
+          <template v-else>
           <section class="filters surface">
             <button class="filter-toggle" type="button" @click="filtersOpen = !filtersOpen">
               <SlidersHorizontal :size="16" />
@@ -77,64 +91,70 @@
                 <RefreshCw v-else :size="16" />
                 刷新
               </button>
+              <button class="button button--secondary" type="button" :disabled="exporting || !canQuery" @click="handleExport">
+                <LoadingSpinner v-if="exporting" :size="16" />
+                <Download v-else :size="16" />
+                {{ exporting ? '正在导出' : '导出实习信息' }}
+              </button>
             </div>
             <p v-if="!canQuery" class="filter-hint">{{ cannotQueryTip }}</p>
           </section>
 
           <section v-if="canQuery" class="summary surface">
-          <div class="summary-item"><strong>{{ summary.total }}</strong><span>应打卡人次</span></div>
-          <div class="summary-item summary-item--ok"><strong>{{ summary.full }}</strong><span>签到签退齐全</span></div>
-          <div class="summary-item summary-item--warn"><strong>{{ summary.partial }}</strong><span>缺一</span></div>
-          <div class="summary-item summary-item--bad"><strong>{{ summary.none }}</strong><span>未打卡</span></div>
-        </section>
+            <div class="summary-item"><strong>{{ summary.total }}</strong><span>应打卡人次</span></div>
+            <div class="summary-item summary-item--ok"><strong>{{ summary.full }}</strong><span>签到签退齐全</span></div>
+            <div class="summary-item summary-item--warn"><strong>{{ summary.partial }}</strong><span>缺一</span></div>
+            <div class="summary-item summary-item--bad"><strong>{{ summary.none }}</strong><span>未打卡</span></div>
+          </section>
 
-        <section v-if="canQuery" class="tabs surface">
-          <div class="status-tabs">
-            <button type="button" :class="{ active: statusTab === 'ALL' }" @click="switchTab('ALL')">全部</button>
-            <button type="button" :class="{ active: statusTab === 'SIGNED' }" @click="switchTab('SIGNED')">已打卡</button>
-            <button type="button" :class="{ active: statusTab === 'NONE' }" @click="switchTab('NONE')">未打卡</button>
-          </div>
-        </section>
+          <section v-if="canQuery" class="tabs surface">
+            <div class="status-tabs">
+              <button type="button" :class="{ active: statusTab === 'ALL' }" @click="switchTab('ALL')">全部</button>
+              <button type="button" :class="{ active: statusTab === 'SIGNED' }" @click="switchTab('SIGNED')">已打卡</button>
+              <button type="button" :class="{ active: statusTab === 'NONE' }" @click="switchTab('NONE')">未打卡</button>
+            </div>
+          </section>
 
-        <section v-if="canQuery" class="list surface">
-          <div class="list-head">
-            <h2>学生打卡明细</h2>
-            <span>{{ total }} 条</span>
-          </div>
-          <div v-if="rows.length" class="student-list">
-            <article
-              v-for="row in rows"
-              :key="`${row.studentId}-${row.stuInternshipId}`"
-              class="student-item student-item--link"
-              @click="openDetail(row)"
-            >
-              <div class="student-item__main">
-                <strong>{{ row.studentName }}</strong>
-                <span class="student-item__account">{{ row.studentAccount }}</span>
-                <span class="status-tag" :class="`status-tag--${statusClass(row.signStatus)}`">{{ statusText(row) }}</span>
-                <ChevronRight :size="16" class="student-item__chevron" />
-              </div>
-              <p class="student-item__meta">{{ row.className }} · {{ row.internshipName }}</p>
-              <p class="student-item__meta" :class="{ 'student-item__meta--gap': row.companyName }">
-                <template v-if="row.companyName">{{ row.companyName }} · </template>{{ row.internshipPostName }}
-              </p>
-              <p class="student-item__time">
-                签到 {{ row.signInTime ? formatTime(row.signInTime) : '—' }}
-                <template v-if="row.signOutRequired !== false">｜签退 {{ row.signOutTime ? formatTime(row.signOutTime) : '—' }}</template>
-              </p>
-            </article>
-          </div>
-          <div v-else class="list-empty">
-            <ClipboardList :size="28" />
-            <p>当前筛选下没有学生打卡数据</p>
-          </div>
-          <div v-if="total > size" class="pager">
-            <button class="button button--secondary button--small" type="button" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
-            <span>第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
-            <button class="button button--secondary button--small" type="button" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
-          </div>
-          <p class="list-tip">点击学生卡片可查看当日打卡明细（地址 / 照片）</p>
-        </section>
+          <section v-if="canQuery" class="list surface">
+            <div class="list-head">
+              <h2>学生打卡明细</h2>
+              <span>{{ total }} 条</span>
+            </div>
+            <div v-if="rows.length" class="student-list">
+              <article
+                v-for="row in rows"
+                :key="`${row.studentId}-${row.stuInternshipId}`"
+                class="student-item student-item--link"
+                @click="openDetail(row)"
+              >
+                <div class="student-item__main">
+                  <strong>{{ row.studentName }}</strong>
+                  <span class="student-item__account">{{ row.studentAccount }}</span>
+                  <span class="status-tag" :class="`status-tag--${statusClass(row.signStatus)}`">{{ statusText(row) }}</span>
+                  <ChevronRight :size="16" class="student-item__chevron" />
+                </div>
+                <p class="student-item__meta">{{ row.className }} · {{ row.internshipName }}</p>
+                <p class="student-item__meta" :class="{ 'student-item__meta--gap': row.companyName }">
+                  <template v-if="row.companyName">{{ row.companyName }} · </template>{{ row.internshipPostName }}
+                </p>
+                <p class="student-item__time">
+                  签到 {{ row.signInTime ? formatTime(row.signInTime) : '—' }}
+                  <template v-if="row.signOutRequired !== false">｜签退 {{ row.signOutTime ? formatTime(row.signOutTime) : '—' }}</template>
+                </p>
+              </article>
+            </div>
+            <div v-else class="list-empty">
+              <ClipboardList :size="28" />
+              <p>当前筛选下没有学生打卡数据</p>
+            </div>
+            <div v-if="total > size" class="pager">
+              <button class="button button--secondary button--small" type="button" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
+              <span>第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
+              <button class="button button--secondary button--small" type="button" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
+            </div>
+            <p class="list-tip">点击学生卡片可查看当日打卡明细（地址 / 照片）</p>
+          </section>
+          </template>
         </template>
 
         <!-- 页签：提醒（未打卡名单 + 电话） -->
@@ -184,12 +204,30 @@
         type="button"
         :disabled="!targets.length || remindSending || statDate !== todayStr"
         :title="statDate !== todayStr ? '仅可提醒当天未打卡学生' : ''"
-        @click="sendRemind"
+        @click="askRemind"
       >
         <LoadingSpinner v-if="remindSending" :size="16" />
         <Send v-else :size="16" />
         发送系统提醒
       </button>
+    </div>
+
+    <!-- 发送提醒确认弹窗（防误触） -->
+    <div v-if="remindConfirmVisible" class="dialog-backdrop" @click.self="remindConfirmVisible = false">
+      <div class="dialog surface dialog--confirm">
+        <h2>提醒未打卡</h2>
+        <p class="dialog__summary">
+          将按当前筛选条件向今日（{{ statDate }}）未完成签到或签退的 <b>{{ targets.length }}</b> 名学生发送系统提醒，是否继续？
+        </p>
+        <div class="dialog__actions">
+          <button class="button button--secondary" type="button" :disabled="remindSending" @click="remindConfirmVisible = false">取消</button>
+          <button class="button button--primary" type="button" :disabled="remindSending" @click="confirmRemind">
+            <LoadingSpinner v-if="remindSending" :size="16" />
+            <Send v-else :size="16" />
+            {{ remindSending ? '正在发送' : '发送提醒' }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 当日打卡明细弹窗 -->
@@ -247,15 +285,18 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  Download,
   RefreshCw,
   Send,
-  SlidersHorizontal
+  SlidersHorizontal,
+  UserSearch
 } from '@lucide/vue'
 import AppHeader from '@/components/AppHeader.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MobileNav from '@/components/MobileNav.vue'
 import {
   API_BASE_URL,
+  exportManagedInternships,
   getCounselorClasses,
   getSignAttendanceDetails,
   getSignAttendanceStats,
@@ -264,7 +305,7 @@ import {
   sendSignRemind
 } from '@/services/api'
 import { useNotifier } from '@/services/notifier'
-import { getStoredStudent } from '@/services/storage'
+import { getStoredStudent, isCounselorUser, isSchoolTeacherUser } from '@/services/storage'
 
 const { showToast } = useNotifier()
 
@@ -287,6 +328,8 @@ const initialLoading = ref(true)
 const listLoading = ref(false)
 const remindLoading = ref(false)
 const remindSending = ref(false)
+const remindConfirmVisible = ref(false)
+const exporting = ref(false)
 
 const classOptions = ref([])
 const projectOptions = ref([])
@@ -307,13 +350,25 @@ const dateText = computed(() => {
 })
 const isCounselor = computed(() => viewRole.value === 'COUNSELOR')
 const isSchoolTeacher = computed(() => viewRole.value === 'SCHOOL_TEACHER')
+// 身份类别是辅导员但没绑班级时：身份卡仍显示「辅导员」，空状态指向「班级对应」配置而非「未识别」
+const isCounselorJob = computed(() => isCounselorUser(student.value))
 const showRoleSwitch = computed(() => classOptions.value.length > 0 && canSchoolTeacherJob.value)
-const roleLabel = computed(() => (isCounselor.value ? '辅导员' : isSchoolTeacher.value ? '指导老师' : '自动识别'))
-const roleLabelClass = computed(() => (isCounselor.value ? 'counselor' : isSchoolTeacher.value ? 'teacher' : 'auto'))
+// 身份类别是辅导员但没绑班级时，身份卡仍显示「辅导员」（与下方「暂无关联班级」提示一致），不算未识别
+const roleLabel = computed(() => {
+  if (isCounselor.value || isCounselorJob.value) return '辅导员'
+  return isSchoolTeacher.value ? '指导老师' : '未识别'
+})
+const roleLabelClass = computed(() => {
+  if (isCounselor.value || isCounselorJob.value) return 'counselor'
+  return isSchoolTeacher.value ? 'teacher' : 'auto'
+})
 const canQuery = computed(() => (isCounselor.value ? true : isSchoolTeacher.value && internshipId.value !== ''))
-const cannotQueryTip = computed(() =>
-  isSchoolTeacher.value ? '请先选择本人指导的实习项目' : '正在识别身份…'
-)
+const cannotQueryTip = computed(() => {
+  if (isSchoolTeacher.value) {
+    return projectOptions.value.length ? '请先选择本人指导的实习项目' : '当前账号暂无指导的实习项目（仅统计审核已通过的项目）'
+  }
+  return ''
+})
 const canRemind = computed(() => canQuery.value && statDate.value === todayStr)
 const remindDisabledTip = computed(() => {
   if (!canQuery.value) return cannotQueryTip.value
@@ -321,16 +376,7 @@ const remindDisabledTip = computed(() => {
   return ''
 })
 
-const canSchoolTeacherJob = computed(() => {
-  const job = String(student.value.jobCode ?? student.value.job_code ?? '')
-  if (job) return job === 'SCHOOL_TEACHER'
-  try {
-    const roles = JSON.parse(localStorage.getItem('roles') || '[]')
-    return roles.some((role) => String(role?.jobCode ?? role?.job_code ?? role?.code ?? '').toUpperCase() === 'SCHOOL_TEACHER')
-  } catch {
-    return false
-  }
-})
+const canSchoolTeacherJob = computed(() => isSchoolTeacherUser(student.value))
 
 function buildSearchKey() {
   const searchKey = { statDate: statDate.value }
@@ -486,24 +532,56 @@ async function loadRemindTargets() {
   }
 }
 
-async function sendRemind() {
+/** 点击「发送系统提醒」先弹确认，避免手机上误触；与 PC 端 StuSignAudit 一致。 */
+function askRemind() {
+  if (!targets.value.length || !canRemind.value) return
+  remindConfirmVisible.value = true
+}
+
+async function confirmRemind() {
   if (!targets.value.length) return
   remindSending.value = true
   try {
     const data = await sendSignRemind(buildSearchKey())
+    remindConfirmVisible.value = false
     const count = Number(data?.receiverCount) || 0
+    const skipped = Number(data?.skippedNoAccount) || 0
+    const parts = [`目标 ${count} 人`]
+    if (skipped > 0) parts.push(`跳过无账号 ${skipped} 人`)
     if (data?.sent === true) {
-      showToast(`提醒已发送：目标 ${count} 人`, 'success')
+      showToast(`提醒已发送：${parts.join('，')}`, 'success')
     } else if (data?.dryRun === true) {
-      showToast(`提醒已预览（未实际发送）：目标 ${count} 人`, 'success', 3200)
+      showToast(`提醒已预览（未实际发送）：${parts.join('，')}`, 'success', 3200)
     } else {
-      showToast(`提醒处理完成：目标 ${count} 人`, 'success')
+      showToast(`提醒处理完成：${parts.join('，')}`, 'success')
     }
     loadRemindTargets()
   } catch (error) {
     showToast(error.message || '发送提醒失败', 'error')
   } finally {
     remindSending.value = false
+  }
+}
+
+/** 导出本人管理的实习信息（xlsx）：辅导员导出所辖班级、指导老师导出所指导学生，范围由后端裁剪。 */
+async function handleExport() {
+  if (!canQuery.value || exporting.value) return
+  exporting.value = true
+  try {
+    const blob = await exportManagedInternships(viewRole.value)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `实习信息_${roleLabel.value}_${todayStr}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    showToast('导出成功，已开始下载', 'success')
+  } catch (error) {
+    showToast(error.message || '导出失败', 'error')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -699,6 +777,19 @@ onMounted(async () => {
 }
 .loading-panel--short { min-height: 120px; background: none; }
 
+/* 身份未识别的空状态：图标 + 标题 + 排查指引 */
+.empty-state {
+  display: flex;
+  padding: 36px 22px;
+  align-items: center;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+  color: #98a3b2;
+}
+.empty-state h2 { margin-top: 4px; color: #38465a; font-size: 16px; }
+.empty-state p { max-width: 420px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -713,6 +804,10 @@ onMounted(async () => {
 .dialog { width: min(560px, 100%); max-height: 86vh; overflow: auto; padding: 22px; }
 .dialog h2 { font-size: 17px; }
 .dialog__summary { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.dialog__summary b { color: #38465a; font-size: 15px; }
+/* 确认弹窗比明细弹窗窄，手机上按钮等宽铺满 */
+.dialog--confirm { width: min(400px, 100%); }
+.dialog--confirm .dialog__actions button { flex: 1 1 0; }
 
 .target-list { margin-top: 12px; }
 .target-item { display: flex; padding: 12px 0; align-items: center; gap: 12px; border-top: 1px solid var(--line); }

@@ -1,5 +1,7 @@
+import CryptoJS from 'crypto-js'
 import router from '@/router'
 import { API_BASE_URL as DEFAULT_API_BASE_URL } from '../../config.js'
+import { LEAVE_TABLE_NAME } from './constants'
 import {
   clearLoginState,
   getToken,
@@ -287,6 +289,39 @@ export function sendSignRemind(searchKey) {
   })
 }
 
+/**
+ * 导出本人管理的实习信息（xlsx，与 PC 端同一接口）。viewRole: COUNSELOR | SCHOOL_TEACHER。
+ * 后端成功时返回文件流，失败时返回 JSON；request() 只解析 JSON，故这里单独处理为 Blob。
+ */
+export async function exportManagedInternships(viewRole) {
+  const headers = { 'Content-Type': 'application/json' }
+  const token = getToken()
+  if (token) headers['X-Token'] = token
+
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}/main-sign/export-managed-internships`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ viewRole })
+    })
+  } catch {
+    throw new Error('网络异常，请稍后重试')
+  }
+
+  if (response.status === 401) {
+    handleUnauthorized()
+    throw new Error('登录已失效，请重新登录')
+  }
+  const contentType = response.headers.get('content-type') || ''
+  if (!response.ok || contentType.includes('application/json')) {
+    const data = await response.json().catch(() => null)
+    throw new Error(data?.message || data?.msg || `导出失败 (${response.status})`)
+  }
+  return response.blob()
+}
+
 /** 辅导员所辖班级（ViewRelCounselorClass）。 */
 export function getCounselorClasses(counselorId) {
   return request({
@@ -391,5 +426,233 @@ export function selfInternshipContacts(relationId) {
     url: '/internshipProcess/selfInternshipContacts',
     method: 'POST',
     data: { node: { relationId } }
+  })
+}
+
+// ---------- 参数加密（与 PC 端 rsaEncrypt.js 一致） ----------
+// 后端部分接口（/dataList/*、/internshipPost/StuSelPost）要求参数为 AES 密文：
+// 先 POST /common/getKey 取一次性密钥（用后即焚、5 分钟过期），
+// 完整密钥 = key + 两位索引 + reverse(key)，AES/ECB/PKCS7 加密后把两位索引拼在密文末尾。
+
+async function getEncryptedKey() {
+  const data = await request({ url: '/common/getKey', method: 'POST' })
+  const index = Number(data?.value)
+  if (!data?.key || !Number.isInteger(index)) throw new Error('获取加密密钥失败')
+  const suffix = index > 9 ? String(index) : `0${index}`
+  const wholeKey = `${data.key}${suffix}${String(data.key).split('').reverse().join('')}`
+  return { key: CryptoJS.enc.Utf8.parse(wholeKey), suffix }
+}
+
+/** 单个参数加密。每个密钥只能用一次，因此每次调用都重新取密钥。 */
+export async function encryptKeyword(word) {
+  const { key, suffix } = await getEncryptedKey()
+  const encrypted = CryptoJS.AES.encrypt(CryptoJS.enc.Utf8.parse(String(word)), key, {
+    mode: CryptoJS.mode.ECB,
+    padding: CryptoJS.pad.Pkcs7
+  })
+  return encrypted.toString() + suffix
+}
+
+// ---------- 学生：岗位报名（与 PC 端 StuApplyPost 同一套后端接口） ----------
+
+/**
+ * 报名 / 退回岗位，三个参数均需加密。
+ * 报名：oldPostId=0，newPostId=岗位ID；退回：oldPostId=岗位ID，newPostId=0。
+ * 返回 { isAudit, verifyTypeId }：NO_VERIFY 流程直接 PASS(1)，否则 SUBMIT(0)。
+ */
+export async function stuSelectPost(studentId, oldPostId, newPostId) {
+  // 密钥用后即焚，串行获取避免并发争抢同一槽位
+  const StudentId = await encryptKeyword(studentId)
+  const oldPostIdEnc = await encryptKeyword(oldPostId)
+  const newPostIdEnc = await encryptKeyword(newPostId)
+  return request({
+    url: '/internshipPost/StuSelPost',
+    method: 'POST',
+    data: { StudentId, oldPostId: oldPostIdEnc, newPostId: newPostIdEnc }
+  })
+}
+
+/** 通用单条保存（/dataList/editOneNode），表名加密、数据体明文。 */
+export async function editOneNode(table, node) {
+  const keyWords = await encryptKeyword(table)
+  return request({ url: '/dataList/editOneNode', method: 'POST', data: { keyWords, node } })
+}
+
+/** 通用删除（/dataList/delOneOrManyNodes），表名与 id 列表（逗号拼接）均加密。 */
+export async function deleteNodes(table, ids) {
+  const keyWords = await encryptKeyword(table)
+  const idsEnc = await encryptKeyword(ids.join(','))
+  return request({ url: '/dataList/delOneOrManyNodes', method: 'POST', data: { keyWords, ids: idsEnc } })
+}
+
+/**
+ * 带操作符的通用查询（/dataList/getSomeRecords，与 PC 端 listAPI.getSomeRecords 一致）。
+ * /common/getSomeRecords 只支持等值条件；按「审核人包含我」(FIND_IN)、「ID 列表」(IN)、时间区间等查询需走这里。
+ * 表名、searchKey、reg 三段分别加密，返回记录数组。
+ *
+ * @param {string} view 视图/表名
+ * @param {object} searchKey 查询条件
+ * @param {object} reg 每个条件的操作符，见 constants.SEARCH_OPERATOR
+ * @param {{ page?: number, size?: number, sort?: string, order?: 'ASC'|'DESC' }} options
+ */
+export async function queryEncrypted(view, searchKey = {}, reg = {}, { page = 1, size = 500, sort = 'id', order = 'DESC' } = {}) {
+  // 密钥用后即焚，串行获取避免并发争抢同一槽位
+  const keyWords = await encryptKeyword(view)
+  const searchKeyEnc = await encryptKeyword(JSON.stringify(searchKey))
+  const regEnc = await encryptKeyword(JSON.stringify(reg))
+  return request({
+    url: '/dataList/getSomeRecords',
+    method: 'POST',
+    data: {
+      keyWords,
+      searchKey: searchKeyEnc,
+      reg: regEnc,
+      pageInfo: { page, size },
+      sort: { properties: sort, direction: order }
+    }
+  })
+}
+
+/** 按 delflag 软删除单条记录（/common/deleteRecordByDelflag）。 */
+export function deleteRecordByDelflag(table, id) {
+  return request({
+    url: `/common/deleteRecordByDelflag?tblName=${table}&id=${id}`,
+    method: 'DELETE'
+  })
+}
+
+// ---------- 请假（与 PC 端 MainLeave.vue / MainLeaveAudit.vue 同一套后端接口） ----------
+
+/** 新增/编辑请假单。node 需带 stuInternshipId、startTime、endTime、remarks 及项目的请假审核配置。 */
+export function saveLeave(node) {
+  return request({ url: `/common/saveOneRecord?tblName=${LEAVE_TABLE_NAME}`, method: 'PUT', data: node })
+}
+
+/** 提交请假审核：在已保存的请假单上创建首条待审核记录；已提交/已通过时后端幂等跳过。 */
+export function submitLeaveAudit(leaveId) {
+  return request({ url: '/main-leave/submit-audit', method: 'POST', data: { node: { leaveId: Number(leaveId) } } })
+}
+
+/** 删除请假单（仅「待提交」状态可删，审核行需先另行清掉）。 */
+export function deleteLeave(leaveId) {
+  return deleteRecordByDelflag(LEAVE_TABLE_NAME, leaveId)
+}
+
+// ---------- 实习日志（与 PC 端 UploadInternshipReport / ReviewInternshipReport 同一套后端接口） ----------
+
+/** 日志附件在 SysOssFile 中的关联表名（后端约定为小写蛇形，与 PC 端 useDiaryFiles 一致） */
+export const DIARY_FILE_TABLE = 'main_diary'
+
+/** 学生某条实习记录的日志期次列表：每项含 periodId / periodIndex / beginTime / endTime / diary（未提交为 null）。 */
+export function getDiaryPeriods(relationId, tableName) {
+  return request({ url: '/diary/periods', method: 'POST', data: { node: { relationId, tableName } } })
+}
+
+/** 保存草稿（submit=false）或提交日志（submit=true）；同一期只存一条，重复调用就地更新。返回日志 id，用于上传附件。 */
+export function submitDiary(node) {
+  return request({ url: '/diary/submit', method: 'POST', data: { node } })
+}
+
+/** 当前校内导师可批阅的项目与期次：{ internships: [{ internshipId, internshipName, periods: [] }] }。 */
+export function getDiaryReviewOptions() {
+  return request({ url: '/diary/review/options', method: 'POST', data: {} })
+}
+
+/** 指定项目期次下待批阅的学生日志（分页）：{ total, submittedCount, notSubmittedCount, pendingReviewCount, students }。 */
+export function getDiaryReviewStudents(internshipId, periodId, page = 1, size = 20) {
+  return request({ url: '/diary/review/students', method: 'POST', data: { node: { internshipId, periodId, page, size } } })
+}
+
+/** 实习项目全部期次定义（老师端期次选择器）。 */
+export function getDiaryInternshipPeriods(internshipId) {
+  return request({ url: '/diary/internship-periods', method: 'POST', data: { node: { internshipId } } })
+}
+
+/** 某期全部学生的日志状态（老师端）：[{ studentId, studentName, studentAccount, internshipPostName, titleName, diary }]。 */
+export function getDiaryPeriodStudents(internshipId, periodId, userId) {
+  return request({ url: '/diary/period-students', method: 'POST', data: { node: { internshipId, periodId, userId } } })
+}
+
+/** AI 批阅（Coze 工作流，耗时较长）：{ aiReviewStatus, aiReviewScore, aiReviewComment }，用于回填评分与意见。 */
+export function aiReviewDiary(diaryId) {
+  return request({ url: '/diary/ai-review', method: 'POST', data: { node: { diaryId } } })
+}
+
+// ---------- 通知（与 PC 端 StudentNoticeInbox / TeacherNoticePublish 同一套后端接口） ----------
+
+/** 通知附件在 SysOssFile 中的关联表名 */
+export const NOTICE_FILE_TABLE = 'MainNotice'
+
+/** 当前老师可发通知的实习项目：[{ internshipId, internshipName }] */
+export function getNoticeMyInternships() {
+  return request({ url: '/notice/my-internships', method: 'POST', data: { node: {} } })
+}
+
+/** 老师在指定项目下绑定的学生：[{ studentId, studentName, studentAccount }] */
+export function getNoticeBoundStudents(internshipId) {
+  return request({ url: '/notice/bound-students', method: 'POST', data: { node: { internshipId } } })
+}
+
+/** 发布通知；studentIds 为空发给该项目下全部绑定学生。返回 { noticeId, receiverCount }。 */
+export function publishNotice(node) {
+  return request({ url: '/notice/publish', method: 'POST', data: { node } })
+}
+
+/** 老师已发通知（分页，含 receiverCount / readCount）。 */
+export function getMyPublishedNotices(node) {
+  return request({ url: '/notice/my-published', method: 'POST', data: { node }, raw: true })
+}
+
+/** 学生收件箱（分页，可按 internshipId / isRead 过滤）。 */
+export function getMyInbox(node) {
+  return request({ url: '/notice/my-inbox', method: 'POST', data: { node }, raw: true })
+}
+
+/** 标记已读：node 传 noticeId 或 noticeIds。 */
+export function markNoticeRead(node) {
+  return request({ url: '/notice/mark-read', method: 'POST', data: { node } })
+}
+
+/** 未读数：{ count } */
+export function getUnreadNoticeCount() {
+  return request({ url: '/notice/unread-count', method: 'POST', data: { node: {} } })
+}
+
+/** 通知详情（发布人或接收人可查）。 */
+export function getNoticeDetail(noticeId) {
+  return request({ url: '/notice/detail', method: 'POST', data: { node: { noticeId } } })
+}
+
+/** 软删通知（仅发布人）。 */
+export function deleteNotice(noticeId) {
+  return request({ url: '/notice/delete', method: 'POST', data: { node: { noticeId } } })
+}
+
+// ---------- 学生：选题 / 审核动作（与 PC 端 StuSelectTopic 同一套后端接口） ----------
+
+/** 推进审核流程。node 为对象，接口要求序列化为字符串。 */
+export function auditProcess(node) {
+  return request({
+    url: '/internshipProcess/auditProcess',
+    method: 'POST',
+    data: { node: JSON.stringify(node) }
+  })
+}
+
+/** 学生最近一条「审核不通过」的选题记录。 */
+export function getLatestRejectedTitleSelection(stuId) {
+  return request({
+    url: '/internshipProcess/getLatestRejectedTitleSelection',
+    method: 'POST',
+    data: { node: JSON.stringify({ stuId }) }
+  })
+}
+
+/** 学生确认不通过原因后清理该候选记录。 */
+export function acknowledgeRejectedTitleSelection(relationId, stuId) {
+  return request({
+    url: '/internshipProcess/acknowledgeRejectedTitleSelection',
+    method: 'POST',
+    data: { node: JSON.stringify({ relationId, stuId }) }
   })
 }

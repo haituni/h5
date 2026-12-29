@@ -4,7 +4,7 @@
 
     <main
       class="page-content apply-page"
-      :class="{ 'apply-page--with-bar': pageTab === 'form' && selectedInternshipId && !readonlyMode && !initialLoading }"
+      :class="{ 'apply-page--with-bar': applyType === 'self' && pageTab === 'form' && selectedInternshipId && !readonlyMode && !initialLoading }"
     >
       <section class="overview surface">
         <div>
@@ -19,17 +19,8 @@
         <span>正在加载实习项目</span>
       </div>
 
-      <div v-if="!initialLoading" class="sub-tabs">
-        <button type="button" :class="{ active: pageTab === 'form' }" @click="pageTab = 'form'">申请</button>
-        <button type="button" :class="{ active: pageTab === 'record' }" @click="pageTab = 'record'">
-          我的申请<span v-if="hasRecord" class="sub-tabs__badge">{{ statusText(record.isAudit) }}</span>
-        </button>
-      </div>
-
       <template v-if="!initialLoading">
-        <!-- 页签：申请（项目选择与状态提示 + 表单） -->
-        <template v-if="pageTab === 'form'">
-        <!-- 项目选择与状态提示 -->
+        <!-- 项目选择（所有申请类型共享） -->
         <section class="project-panel surface">
           <div class="section-heading">
             <span class="section-heading__icon"><BriefcaseBusiness :size="19" /></span>
@@ -47,12 +38,57 @@
             <span>{{ projectLabel(projects[0]) }}</span>
           </div>
           <p v-if="loadFailed" class="hint hint--warn">实习项目加载失败，请下拉刷新重试</p>
-          <p v-else-if="!projects.length" class="hint">暂无已安排的校外实习项目，请联系学校确认实习安排</p>
-          <p v-else-if="projectIssue" class="hint hint--warn">{{ projectIssue.title }}（{{ projectIssue.description }}）</p>
-          <p v-else-if="hasOtherApprovedPost" class="hint hint--warn">您在该项目下已有审核通过的实习岗位，无法再申请自主实习</p>
+          <p v-else-if="!projects.length" class="hint">暂无已安排的实习项目，请联系学校确认实习安排</p>
+          <p v-else-if="selectedInternshipId && !applyTypes.length" class="hint hint--warn">当前项目暂未开放任何申请，请等候学校通知</p>
         </section>
 
-        </template>
+        <!-- 申请类型页签：按项目开放的流程显示（岗位报名 / 选题 / 自主申报） -->
+        <div v-if="selectedInternshipId && applyTypes.length" class="sub-tabs apply-types">
+          <button
+            v-for="t in applyTypes"
+            :key="t.key"
+            type="button"
+            :class="{ active: applyType === t.key }"
+            @click="switchApplyType(t.key)"
+          >{{ t.label }}</button>
+        </div>
+
+        <template v-if="selectedInternshipId && applyType">
+          <!-- 流程时间窗未开放：统一提示，不渲染操作面板 -->
+          <section v-if="currentTypeIssue" class="form-panel surface">
+            <p class="hint hint--warn">{{ currentTypeIssue.title }}（{{ currentTypeIssue.description }}）</p>
+          </section>
+
+          <!-- 岗位报名（校外实习） -->
+          <PostApplyPanel
+            v-else-if="applyType === 'post'"
+            :key="`post_${selectedInternshipId}`"
+            :project="selectedProject"
+            :student="student"
+            @changed="loadPage"
+          />
+
+          <!-- 选题（校内实习） -->
+          <TopicSelectPanel
+            v-else-if="applyType === 'topic'"
+            :key="`topic_${selectedInternshipId}`"
+            :project="selectedProject"
+            :student="student"
+            @changed="loadPage"
+          />
+
+          <!-- 自主申报（校外实习） -->
+          <template v-else-if="applyType === 'self'">
+          <div class="sub-tabs apply-self__tabs">
+            <button type="button" :class="{ active: pageTab === 'form' }" @click="pageTab = 'form'">申请</button>
+            <button type="button" :class="{ active: pageTab === 'record' }" @click="pageTab = 'record'">
+              我的申请<span v-if="hasRecord" class="sub-tabs__badge">{{ statusText(record.isAudit) }}</span>
+            </button>
+          </div>
+
+          <section v-if="pageTab === 'form' && hasOtherApprovedPost" class="project-panel project-panel--hint surface">
+            <p class="hint hint--warn">您在该项目下已有审核通过的实习岗位，无法再申请自主实习</p>
+          </section>
 
         <!-- 页签：我的申请 -->
         <section v-if="pageTab === 'record' && selectedInternshipId" class="record-panel surface">
@@ -145,12 +181,14 @@
           <p class="hint">当前申请处于「{{ statusText(record.isAudit) }}」状态，不可修改{{ isApprovedEditable ? '，可点击上方「编辑申请」修改内容' : '' }}。</p>
           <button v-if="isApprovedEditable" class="button button--primary button--block" type="button" @click="mode = 'approvedEdit'; syncFormFromRecord()">编辑申请</button>
         </section>
+          </template>
+        </template>
       </template>
     </main>
 
-    <!-- 吸底提交栏（申请页签） -->
+    <!-- 吸底提交栏（仅自主申报的申请页签） -->
     <div
-      v-if="pageTab === 'form' && selectedInternshipId && !readonlyMode && !initialLoading"
+      v-if="applyType === 'self' && pageTab === 'form' && selectedInternshipId && !readonlyMode && !initialLoading"
       class="action-bar"
     >
       <div class="action-bar__status">
@@ -183,6 +221,8 @@ import {
 import AppHeader from '@/components/AppHeader.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MobileNav from '@/components/MobileNav.vue'
+import PostApplyPanel from '@/components/apply/PostApplyPanel.vue'
+import TopicSelectPanel from '@/components/apply/TopicSelectPanel.vue'
 import {
   applySelfInternship,
   deleteOssFiles,
@@ -192,12 +232,12 @@ import {
   updateApprovedSelfInternship,
   uploadFiles
 } from '@/services/api'
+import { PROCESS_TYPE } from '@/services/constants'
 import { useNotifier } from '@/services/notifier'
 import { getStoredStudent } from '@/services/storage'
 
 const REL_TABLE_NAME = 'RelStuInternshipPost'
 const SELF_POST_CODE = 'SELF_INTERNSHIP'
-const SELF_PROCESS_CODE = 'EXTERNAL_STUDENT_SELF_DECLARATION'
 const AUDIT = { SAVE: -1, SUBMIT: 0, PASS: 1, NOTPASS: 2, BACK: 3 }
 const MAX_FILE_COUNT = 5
 const MAX_SINGLE_MB = 20
@@ -241,26 +281,56 @@ const isApprovedEditable = computed(() =>
 )
 const canDeleteFiles = computed(() => mode.value !== 'approvedEdit' && !readonlyMode.value)
 
-const projectIssue = computed(() => {
-  const project = selectedProject.value
-  if (!project) return null
-  if (!project.assignmentApproved) {
-    return { title: '实习项目安排尚未全部审核通过', description: '请等待学校完成项目安排审核' }
-  }
-  if (!project.process) {
-    return { title: '当前项目未开通自主实习申请', description: '请联系管理员配置学生自主申报流程' }
-  }
-  const start = new Date(project.process.startTime ?? '')
-  const end = new Date(project.process.endTime ?? '')
-  if (!project.process.startTime || !project.process.endTime || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
-    return { title: '自主实习申报时间尚未正确设置', description: '请联系管理员检查流程时间' }
+/** 申请类型：按项目开放的业务流程显示；issue 为流程时间窗异常 */
+const APPLY_TYPES = [
+  { key: 'post', label: '岗位报名', code: PROCESS_TYPE.EXTERNAL_STUDENT_SELECT_POST, name: '岗位报名' },
+  { key: 'topic', label: '选题', code: PROCESS_TYPE.INTERNAL_STUDENT_TEACHER_MATCH, name: '选题' },
+  { key: 'self', label: '自主申报', code: PROCESS_TYPE.EXTERNAL_STUDENT_SELF_DECLARATION, name: '自主实习申报' }
+]
+const PROCESS_KEY_BY_CODE = Object.fromEntries(APPLY_TYPES.map((t) => [t.code, t.key]))
+
+const applyType = ref('')
+
+/** 流程时间窗检查：未设置 / 未开始 / 已结束 / 区间非法 */
+function processIssue(process, name) {
+  if (!process) return null
+  const start = new Date(process.startTime ?? '')
+  const end = new Date(process.endTime ?? '')
+  if (!process.startTime || !process.endTime || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+    return { title: `${name}时间尚未正确设置`, description: '请联系管理员检查流程时间' }
   }
   const now = new Date()
-  const range = `${fmt(project.process.startTime)} 至 ${fmt(project.process.endTime)}`
-  if (now < start) return { title: '自主实习申报尚未开始', description: `申报时间：${range}` }
-  if (now > end) return { title: '自主实习申报已结束', description: `申报时间：${range}` }
+  const range = `${fmt(process.startTime)} 至 ${fmt(process.endTime)}`
+  if (now < start) return { title: `${name}尚未开始`, description: `开放时间：${range}` }
+  if (now > end) return { title: `${name}已结束`, description: `开放时间：${range}` }
   return null
+}
+
+const applyTypes = computed(() => {
+  const project = selectedProject.value
+  if (!project) return []
+  return APPLY_TYPES
+    .filter((t) => project.processes?.[t.key])
+    .map((t) => ({ ...t, issue: processIssue(project.processes[t.key], t.name) }))
 })
+
+const currentTypeIssue = computed(() => applyTypes.value.find((t) => t.key === applyType.value)?.issue || null)
+
+/** 当前项目下可用类型变化时校正 applyType：不可用则回落到第一个可用类型 */
+function syncApplyType() {
+  const keys = applyTypes.value.map((t) => t.key)
+  if (!keys.length) {
+    applyType.value = ''
+    return
+  }
+  if (!keys.includes(applyType.value)) applyType.value = keys[0]
+}
+
+function switchApplyType(key) {
+  if (applyType.value === key) return
+  applyType.value = key
+  if (key === 'self') enterProject(selectedInternshipId.value)
+}
 
 const formTitle = computed(() => {
   if (mode.value === 'approvedEdit') return '编辑已通过的申请'
@@ -465,10 +535,9 @@ async function loadPage() {
     const projectDetails = (await Promise.all(
       assignedIds.map((id) => getSomeRecordsView('ViewMainInternship', { id, page: 1, size: 1 }))
     )).flatMap(normalizeList)
-    // 4) 各项目的自主申报流程
+    // 4) 各项目的申请流程（岗位报名 / 选题 / 自主申报）：一次取回该项目全部流程，再按类型分拣
     const processes = (await Promise.all(
-      assignedIds.map((id) => getSomeRecordsView('ViewRelProcessInternship',
-        { processTypeCode: SELF_PROCESS_CODE, internshipId: id, page: 1, size: 50 }))
+      assignedIds.map((id) => getSomeRecordsView('ViewRelProcessInternship', { internshipId: id, page: 1, size: 50 }))
     )).flatMap(normalizeList)
     // 5) 各项目的申报记录与已通过企业岗位
     const postRows = normalizeList(await getSomeRecordsView('ViewVerifyProcessRelStuInternshipPostMerge',
@@ -479,20 +548,29 @@ async function loadPage() {
 
     const processByProject = new Map()
     processes.forEach((process) => {
+      const key = PROCESS_KEY_BY_CODE[process.processTypeCode]
+      if (!key) return
       const id = String(process.internshipId)
-      if (!processByProject.has(id)) processByProject.set(id, process)
+      if (!processByProject.has(id)) processByProject.set(id, {})
+      // 同类型多条流程时取第一条
+      if (!processByProject.get(id)[key]) processByProject.get(id)[key] = process
     })
     projects.value = projectDetails
       .filter((project) => approvedIds.has(String(project.id)))
-      .filter((project) => project.intTypeName === '校外实习' || processByProject.has(String(project.id)))
       .map((project) => {
-        const process = processByProject.get(String(project.id)) || null
+        const typed = processByProject.get(String(project.id)) || {}
+        const selfProcess = typed.self || null
         return {
           internshipId: project.id,
           internshipName: project.name,
-          startTime: process?.startTime,
-          endTime: process?.endTime,
-          process,
+          intTypeName: project.intTypeName,
+          // 选题提交时需判断该项目是否无需审核
+          verifyTypeId: typed.topic?.verifyTypeId,
+          processes: typed,
+          // 以下为自主申报沿用字段
+          startTime: selfProcess?.startTime,
+          endTime: selfProcess?.endTime,
+          process: selfProcess,
           assignmentApproved: approvedIds.has(String(project.id)),
         }
       })
@@ -503,6 +581,8 @@ async function loadPage() {
       selectedInternshipId.value = projects.value.length === 1 ? projects.value[0].internshipId : null
     }
     mode.value = 'create'
+    // 先按当前项目可用类型校正申请类型，再进项目
+    syncApplyType()
     enterProject(selectedInternshipId.value)
   } catch (error) {
     console.error('加载自主实习项目失败:', error)
@@ -711,6 +791,15 @@ onMounted(async () => {
   font-size: 12px;
 }
 .sub-tabs button:not(.active) .sub-tabs__badge { background: #eef2f7; color: #607087; }
+
+/* 申请类型页签（一级）：最多 3 个，按数量自适应列数 */
+.apply-types { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); margin-top: 16px; }
+/* 自主申报内的子页签（二级）：灰底白块，与一级类型页签区分层级；类型页签已吸顶，这里不再吸顶 */
+.apply-self__tabs { position: static; margin-top: 12px; background: #eef2f7; box-shadow: none; backdrop-filter: none; }
+.apply-self__tabs button.active { background: #fff; color: var(--primary); box-shadow: 0 2px 8px rgba(39, 57, 82, 0.1); }
+.apply-self__tabs button:not(.active) .sub-tabs__badge { background: #dde4ee; }
+.apply-self__tabs button.active .sub-tabs__badge { background: var(--primary); color: #fff; }
+.project-panel--hint { padding: 14px 22px; margin-top: 12px; }
 
 .action-bar {
   position: fixed;
