@@ -167,12 +167,33 @@ export function getSignRecords(studentId, stuInternshipId) {
   })
 }
 
+// 部分部署环境的接入层（nginx / WAF）会禁用 PUT/DELETE 请求方法：请求不达后端、连接被直接挂断，
+// 前端只能看到 fetch 抛出的「网络异常」。这类环境可退回 POST 版等价接口（同一套后端保存/软删逻辑）：
+//   保存：PUT /common/saveOneRecord → POST /dataList/editOneNode（内部同样是 iCommonService.saveOneRecord）
+//   软删：DELETE /common/deleteRecordByDelflag → POST /dataList/delOneOrManyNodes（deleteByIdIn = set isDeleted=true）
+// 服务器恢复放行 PUT/DELETE 后，优先路径自动恢复，兜底不会触发。
+const isFetchLevelError = (error) => error instanceof Error && error.message === '网络异常，请稍后重试'
+
+async function saveOneRecordWithFallback(table, node) {
+  try {
+    return await request({ url: `/common/saveOneRecord?tblName=${table}`, method: 'PUT', data: node })
+  } catch (error) {
+    if (!isFetchLevelError(error)) throw error
+    return editOneNode(table, node)
+  }
+}
+
+async function deleteByDelflagWithFallback(table, id) {
+  try {
+    return await request({ url: `/common/deleteRecordByDelflag?tblName=${table}&id=${id}`, method: 'DELETE' })
+  } catch (error) {
+    if (!isFetchLevelError(error)) throw error
+    return deleteNodes(table, [id])
+  }
+}
+
 export function saveMainSign(record) {
-  return request({
-    url: '/common/saveOneRecord?tblName=MainSign',
-    method: 'PUT',
-    data: record
-  })
+  return saveOneRecordWithFallback('MainSign', record)
 }
 
 export async function uploadSignPhoto(file, signId) {
@@ -208,19 +229,11 @@ export async function uploadSignPhoto(file, signId) {
 }
 
 export function updateMainSignImage(signId, imgId) {
-  return request({
-    url: '/common/saveOneRecord?tblName=MainSign',
-    method: 'PUT',
-    data: { id: signId, imgId }
-  })
+  return saveOneRecordWithFallback('MainSign', { id: signId, imgId })
 }
 
 export function updateSignAuditStatus(auditId) {
-  return request({
-    url: '/common/saveOneRecord?tblName=MainVerifyProcess',
-    method: 'PUT',
-    data: { id: Number(auditId), isAudit: 0 }
-  })
+  return saveOneRecordWithFallback('MainVerifyProcess', { id: Number(auditId), isAudit: 0 })
 }
 
 export function submitSignAudit(signId, internshipId, autoPass = false) {
@@ -513,19 +526,16 @@ export async function queryEncrypted(view, searchKey = {}, reg = {}, { page = 1,
   })
 }
 
-/** 按 delflag 软删除单条记录（/common/deleteRecordByDelflag）。 */
+/** 按 delflag 软删除单条记录（/common/deleteRecordByDelflag；服务器禁 DELETE 时自动退回 delOneOrManyNodes）。 */
 export function deleteRecordByDelflag(table, id) {
-  return request({
-    url: `/common/deleteRecordByDelflag?tblName=${table}&id=${id}`,
-    method: 'DELETE'
-  })
+  return deleteByDelflagWithFallback(table, id)
 }
 
 // ---------- 请假（与 PC 端 MainLeave.vue / MainLeaveAudit.vue 同一套后端接口） ----------
 
 /** 新增/编辑请假单。node 需带 stuInternshipId、startTime、endTime、remarks 及项目的请假审核配置。 */
 export function saveLeave(node) {
-  return request({ url: `/common/saveOneRecord?tblName=${LEAVE_TABLE_NAME}`, method: 'PUT', data: node })
+  return saveOneRecordWithFallback(LEAVE_TABLE_NAME, node)
 }
 
 /** 提交请假审核：在已保存的请假单上创建首条待审核记录；已提交/已通过时后端幂等跳过。 */
